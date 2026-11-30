@@ -109,6 +109,25 @@ def run_tests(extra_args, settings_module, test_app):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 1 or sys.argv[1:] == ["tests/test_runner.py"]:
+        try:
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "unittest",
+                    "discover",
+                    "-s",
+                    "tests",
+                    "-p",
+                    "test_runner.py",
+                ],
+                check=True,
+            )
+        except subprocess.CalledProcessError as error:
+            sys.exit(error.returncode)
+        if len(sys.argv) > 1:
+            sys.exit(0)
     if len(sys.argv) == 1:
         try:
             run_full_suite()

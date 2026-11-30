@@ -123,10 +123,6 @@ jobs:
           SELENIUM_HEADLESS: 1
           GECKO_LOG: 1
 
-      - name: Runner regression test
-        if: ${{ !cancelled() && steps.deps.conclusion == 'success' }}
-        run: python -m unittest discover -s tests -p test_runner.py
-
       - name: Show gecko web driver log on failures
         if: ${{ failure() }}
         run: |
