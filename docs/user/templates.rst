@@ -100,6 +100,11 @@ assigned to all current and future devices in the same organization.
 A shared default template instead will be automatically assigned to all
 existing and new devices in the system, regardless of organization.
 
+Default templates are merged on the same device, so a template can't be
+flagged as default if merging it with the other default templates of the
+same backend results in an invalid configuration. Shared default templates
+are checked against the default templates of each organization.
+
 .. _required_templates:
 
 Required Templates

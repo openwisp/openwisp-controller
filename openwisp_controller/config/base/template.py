@@ -18,6 +18,7 @@ from ..tasks import (
     auto_add_template_to_existing_configs,
     update_template_related_config_status,
 )
+from ..utils import get_default_templates_queryset
 from .base import BaseConfig
 
 logger = logging.getLogger(__name__)
@@ -245,6 +246,68 @@ class AbstractTemplate(ShareableOrgMixinUniqueName, BaseConfig):
         super().clean(*args, **kwargs)
         if not self.config:
             raise ValidationError(_("The configuration field cannot be empty."))
+        self._validate_default_combinations()
+
+    def get_default_combinations(self):
+        """
+        Yields the sets of default templates which end up on the same
+        devices as this one: one per organization for shared templates.
+        May be overridden to implement different rules.
+        """
+        queryset = self.__class__.objects.filter(default=True).exclude(pk=self.pk)
+        if self.organization_id:
+            yield get_default_templates_queryset(
+                self.organization_id, backend=self.backend, queryset=queryset
+            )
+            return
+        queryset = queryset.filter(backend=self.backend)
+        yield queryset.filter(organization=None)
+        org_ids = (
+            queryset.exclude(organization=None)
+            .order_by()
+            .values_list("organization_id", flat=True)
+            .distinct()
+        )
+        for org_id in org_ids.iterator():
+            yield get_default_templates_queryset(org_id, queryset=queryset)
+
+    def _validate_default_combinations(self):
+        """
+        Default templates which can't be merged would make
+        auto-registration fail, so they are rejected here.
+        """
+        if not self.default or not self.backend:
+            return
+        for queryset in self.get_default_combinations():
+            templates = list(queryset)
+            if not templates:
+                continue
+            # same order used by get_default_templates_queryset()
+            templates = sorted(
+                templates + [self], key=lambda t: (not t.required, t.name)
+            )
+            context = {}
+            for template in templates:
+                context.update(template.get_context())
+            try:
+                backend = self.backend_class(
+                    config={},
+                    templates=[template.config for template in templates],
+                    context=context,
+                )
+                self.clean_netjsonconfig_backend(backend)
+            except (ValidationError, NetjsonconfigValidationError) as e:
+                names = ", ".join(t.name for t in templates if t is not self)
+                message = e.messages[0] if isinstance(e, ValidationError) else e.message
+                # not bound to the config field: the JSON editor hides
+                # its row in the admin, so the error wouldn't be visible
+                raise ValidationError(
+                    _(
+                        "Merging this template with the other default "
+                        "templates ({templates}) results in an invalid "
+                        "configuration: {error}"
+                    ).format(templates=names, error=message)
+                )
 
     def get_context(self, system=False):
         context = {}

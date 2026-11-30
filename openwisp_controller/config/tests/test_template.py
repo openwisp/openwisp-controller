@@ -102,6 +102,142 @@ class TestTemplate(CreateConfigTemplateMixin, TestVpnX509Mixin, TestCase):
         self.assertEqual(c2.templates.count(), 1)
         self.assertEqual(c2.templates.first().id, t2.id)
 
+    def test_default_templates_conflict(self):
+        """
+        Default templates which are valid on their own but generate an
+        invalid configuration once merged must be rejected (issue #212).
+        """
+        conflicting = {"custom_section": ["b"]}
+        self._create_template(
+            name="default-1", default=True, config={"custom_section": {"a": 1}}
+        )
+
+        with self.subTest("conflicting default template is rejected"):
+            with self.assertRaises(ValidationError) as context:
+                self._create_template(
+                    name="default-2", default=True, config=conflicting
+                )
+            message = context.exception.messages[0]
+            self.assertIn("(default-1)", message)
+            self.assertIn(
+                "invalid configuration: Incompatible type for 'custom_section'",
+                message,
+            )
+            self.assertFalse(Template.objects.filter(name="default-2").exists())
+
+        with self.subTest("flagging an existing template as default is rejected"):
+            template = self._create_template(name="not-default", config=conflicting)
+            template.default = True
+            with self.assertRaises(ValidationError):
+                template.full_clean()
+
+        with self.subTest("required implies default, hence it is validated too"):
+            with self.assertRaises(ValidationError):
+                self._create_template(
+                    name="required", required=True, config=conflicting
+                )
+
+        with self.subTest("compatible default template is accepted"):
+            self._create_template(
+                name="default-3", default=True, config={"custom_section": {"c": 2}}
+            )
+
+        with self.subTest("default template of another backend is accepted"):
+            self._create_template(
+                name="default-openwisp",
+                backend="netjsonconfig.OpenWisp",
+                default=True,
+                config=conflicting,
+            )
+
+    def test_default_templates_conflict_variables(self):
+        # variables must be resolved as they are when each template is
+        # validated alone, otherwise valid templates would be rejected
+        self._create_template(name="default-1", default=True)
+        self._create_template(
+            name="default-2",
+            default=True,
+            default_values={"lan_ip": "192.168.1.1"},
+            config={
+                "interfaces": [
+                    {
+                        "name": "lan",
+                        "type": "ethernet",
+                        "addresses": [
+                            {
+                                "proto": "static",
+                                "family": "ipv4",
+                                "address": "{{ lan_ip }}",
+                                "mask": 24,
+                            }
+                        ],
+                    }
+                ]
+            },
+        )
+
+    def test_default_templates_conflict_vpn(self):
+        # VPN client templates use variables provided by the VPN server
+        self._create_template(name="default-1", default=True)
+        vpn = self._create_vpn()
+        for auto_cert in (True, False):
+            with self.subTest(auto_cert=auto_cert):
+                self._create_template(
+                    name=f"default-vpn-{auto_cert}",
+                    type="vpn",
+                    vpn=vpn,
+                    auto_cert=auto_cert,
+                    default=True,
+                    config={},
+                )
+
+    def test_default_templates_conflict_organizations(self):
+        """
+        Default templates of different organizations are never applied
+        to the same device, while shared default templates are applied
+        together with the default templates of every organization.
+        """
+        org1 = self._get_org()
+        org2 = self._create_org(name="org2", slug="org2")
+        conflicting = {"custom_section": ["b"]}
+        self._create_template(
+            name="org1-default",
+            organization=org1,
+            default=True,
+            config={"custom_section": {"a": 1}},
+        )
+
+        with self.subTest("same organization"):
+            with self.assertRaises(ValidationError):
+                self._create_template(
+                    name="org1-conflicting",
+                    organization=org1,
+                    default=True,
+                    config=conflicting,
+                )
+
+        with self.subTest("different organization"):
+            self._create_template(
+                name="org2-default", organization=org2, default=True, config=conflicting
+            )
+
+        with self.subTest("shared template compatible with each organization"):
+            # org1 and org2 default templates conflict with each other,
+            # but that must not prevent saving a compatible shared template
+            self._create_template(
+                name="shared-default", organization=None, default=True
+            )
+
+        with self.subTest("shared template conflicting with one organization"):
+            with self.assertRaises(ValidationError) as context:
+                self._create_template(
+                    name="shared-conflicting",
+                    organization=None,
+                    default=True,
+                    config={"custom_section": {"c": 1}},
+                )
+            self.assertIn("org2-default", context.exception.messages[0])
+
     def test_vpn_missing(self):
         try:
             self._create_template(type="vpn")
