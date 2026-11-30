@@ -191,6 +191,21 @@ class TestTemplate(CreateConfigTemplateMixin, TestVpnX509Mixin, TestCase):
                     config={},
                 )
 
+    def test_default_templates_conflict_vpn_shared_ca(self):
+        # client templates of two VPN servers sharing the same CA
+        # define the same CA file, which is fine on devices
+        ca = self._create_ca()
+        vpn1 = self._create_vpn(name="vpn1", host="vpn1.test.com", ca=ca)
+        vpn2 = self._create_vpn(name="vpn2", host="vpn2.test.com", ca=ca)
+        for vpn in (vpn1, vpn2):
+            self._create_template(
+                name=f"{vpn.name}-client",
+                type="vpn",
+                vpn=vpn,
+                default=True,
+                config={},
+            )
+
     def test_default_templates_conflict_organizations(self):
         """
         Default templates of different organizations are never applied

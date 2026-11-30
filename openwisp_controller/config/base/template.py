@@ -295,6 +295,8 @@ class AbstractTemplate(ShareableOrgMixinUniqueName, BaseConfig):
                     templates=[template.config for template in templates],
                     context=context,
                 )
+                # same as on devices, eg: VPN servers sharing the same CA
+                self._remove_duplicated_files(backend)
                 self.clean_netjsonconfig_backend(backend)
             except (ValidationError, NetjsonconfigValidationError) as e:
                 names = ", ".join(t.name for t in templates if t is not self)
