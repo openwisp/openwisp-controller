@@ -20,6 +20,7 @@ from .. import handlers
 from .. import settings as app_settings
 from ..commands import (
     COMMANDS,
+    ORGANIZATION_COMMAND_SCHEMA,
     ORGANIZATION_ENABLED_COMMANDS,
     register_command,
     unregister_command,
@@ -2373,6 +2374,36 @@ HZAAAAgAhZz8ve4sK9Wbopq43Cu2kQDgX4NoA6W+FCmxCKf5AhYIzYQxIqyCazd7MrjCwS""",
 
         with self.subTest("administrator permissions"):
             self.assertEqual(admin_permissions.count(), 4)
+
+    def test_command_get_org_schema(self):
+        org = self._get_org()
+        org_schema = {"reboot": COMMANDS["reboot"]["schema"]}
+        all_schema = {"custom": COMMANDS["custom"]["schema"]}
+        with mock.patch.dict(
+            ORGANIZATION_COMMAND_SCHEMA,
+            {
+                "__all__": all_schema,
+                str(org.pk): org_schema,
+            },
+            clear=True,
+        ):
+            with self.subTest("UUID organization_id"):
+                self.assertEqual(
+                    Command.get_org_schema(organization_id=org.pk),
+                    org_schema,
+                )
+
+            with self.subTest("string organization_id"):
+                self.assertEqual(
+                    Command.get_org_schema(organization_id=str(org.pk)),
+                    org_schema,
+                )
+
+            with self.subTest("fallback to __all__ when organization_id is None"):
+                self.assertEqual(
+                    Command.get_org_schema(organization_id=None),
+                    all_schema,
+                )
 
 
 class TestModelsTransaction(BaseTestModels, TransactionTestCase):

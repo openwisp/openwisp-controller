@@ -497,7 +497,7 @@ class AbstractCommand(TimeStampedEditableModel):
     @classmethod
     def get_org_schema(self, organization_id=None):
         return ORGANIZATION_COMMAND_SCHEMA.get(
-            organization_id, ORGANIZATION_COMMAND_SCHEMA.get("__all__")
+            str(organization_id), ORGANIZATION_COMMAND_SCHEMA.get("__all__")
         )
 
     def __str__(self):
