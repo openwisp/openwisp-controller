@@ -1,4 +1,6 @@
-from django.contrib import admin
+from ipaddress import ip_address
+
+from django.contrib import admin, messages
 from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
 from swapper import load_model
@@ -42,6 +44,31 @@ class SubnetFilter(SimpleInputFilter):
                 Q(**{master_subnet_key: self.value()})
                 | Q(config__subnetdivisionindex__subnet__subnet=self.value())
             ).distinct()
+
+
+class IpAddressFilter(SimpleInputFilter):
+    """
+    Filters Device queryset for input IP address
+    using SubnetDivisionIndex and VpnClient
+    """
+
+    parameter_name = "ip_address"
+    title = _("IP address")
+
+    def queryset(self, request, queryset):
+        value = (self.value() or "").strip()
+        if not value:
+            return queryset
+        try:
+            ip_obj = ip_address(value)
+        except ValueError:
+            messages.error(request, _("Invalid IP address."))
+            return queryset.none()
+        ip_str = str(ip_obj)
+        return queryset.filter(
+            Q(config__subnetdivisionindex__ip__ip_address=ip_str)
+            | Q(config__vpnclient__ip__ip_address=ip_str)
+        ).distinct()
 
 
 class DeviceFilter(SimpleInputFilter):

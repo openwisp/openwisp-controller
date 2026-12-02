@@ -1,6 +1,7 @@
 from unittest.mock import patch
 
-from django.test import TestCase, TransactionTestCase
+from django.contrib import admin
+from django.test import RequestFactory, TestCase, TransactionTestCase
 from django.urls import reverse
 from swapper import load_model
 
@@ -10,12 +11,15 @@ from openwisp_controller.config.tests.utils import (
     TestWireguardVpnMixin,
 )
 from openwisp_users.tests.utils import TestMultitenantAdminMixin
+from openwisp_utils.tests import AssertNumQueriesSubTestMixin
 
 from .helpers import SubnetDivisionAdminTestMixin, SubnetDivisionTestMixin
 
 Subnet = load_model("openwisp_ipam", "Subnet")
+IpAddress = load_model("openwisp_ipam", "IpAddress")
 Device = load_model("config", "Device")
 Config = load_model("config", "Config")
+SubnetDivisionIndex = load_model("subnet_division", "SubnetDivisionIndex")
 
 
 class TestSubnetAdmin(
@@ -194,8 +198,37 @@ class TestSubnetAdmin(
         self.assertNotContains(response, vpn_subnet.name)
 
 
-class TestIPAdmin(SubnetDivisionAdminTestMixin, TestMultitenantAdminMixin, TestCase):
+class TestIPAdmin(
+    AssertNumQueriesSubTestMixin,
+    SubnetDivisionAdminTestMixin,
+    TestWireguardVpnMixin,
+    TestMultitenantAdminMixin,
+    TestCase,
+):
     ipam_label = "openwisp_ipam"
+    config_label = "config"
+
+    def _create_vpn_ip_device(
+        self, org, name, mac_address, subnet_cidr="172.16.0.0/24", vpn_name="wg-vpn"
+    ):
+        subnet = self._create_subnet(
+            name=f"{vpn_name}-subnet", subnet=subnet_cidr, organization=org
+        )
+        vpn = self._create_wireguard_vpn(name=vpn_name, subnet=subnet, organization=org)
+        template = self._create_template(
+            name=f"{vpn_name}-template",
+            type="vpn",
+            vpn=vpn,
+            organization=org,
+            auto_cert=True,
+            config={},
+        )
+        device = self._create_device(
+            name=name, mac_address=mac_address, organization=org
+        )
+        config = self._create_config(device=device)
+        config.templates.add(template)
+        return device, vpn, config.vpnclient_set.get().ip
 
     def test_provisioned_ip_readonly_change_view(self):
         ip_id = self.rule.subnetdivisionindex_set.filter(ip__isnull=False).first().ip_id
@@ -207,9 +240,176 @@ class TestIPAdmin(SubnetDivisionAdminTestMixin, TestMultitenantAdminMixin, TestC
         )
         self.assertNotContains(response, '<input type="text" name="ip_address"')
 
+    def test_related_device_links(self):
+        org = self._get_org()
+        device_changelist = reverse(f"admin:{self.config_label}_device_changelist")
+        index_ip = self.rule.subnetdivisionindex_set.filter(ip__isnull=False).first().ip
+        vpn_device, vpn, vpn_ip = self._create_vpn_ip_device(
+            org=org, name="vpn-device", mac_address="00:11:22:33:44:66"
+        )
+        index_url = f"{device_changelist}?ip_address={index_ip.ip_address}"
+        vpn_url = f"{device_changelist}?ip_address={vpn_ip.ip_address}"
+
+        with self.subTest("Test changelist view"):
+            response = self.client.get(
+                reverse(f"admin:{self.ipam_label}_ipaddress_changelist")
+            )
+            self.assertContains(
+                response,
+                f'<a href="{index_url}">{self.config.device.name}</a>',
+            )
+            self.assertContains(
+                response,
+                f'<a href="{vpn_url}">{vpn_device.name}</a>',
+            )
+            self.assertNotContains(
+                response,
+                f"?ip_address={vpn.ip.ip_address}",
+            )
+
+        with self.subTest("Test change view for SubnetDivisionIndex IP"):
+            response = self.client.get(
+                reverse(f"admin:{self.ipam_label}_ipaddress_change", args=[index_ip.pk])
+            )
+            self.assertContains(
+                response,
+                f'<a href="{index_url}">{self.config.device.name}</a>',
+            )
+
+        with self.subTest("Test change view for VpnClient IP"):
+            response = self.client.get(
+                reverse(f"admin:{self.ipam_label}_ipaddress_change", args=[vpn_ip.pk])
+            )
+            self.assertContains(
+                response,
+                f'<a href="{vpn_url}">{vpn_device.name}</a>',
+            )
+            self.assertNotContains(response, 'name="related_device"')
+
+        with self.subTest("Test device name is escaped"):
+            Device.objects.filter(pk=self.config.device_id).update(name="<b>device</b>")
+            response = self.client.get(
+                reverse(f"admin:{self.ipam_label}_ipaddress_changelist")
+            )
+            self.assertContains(
+                response, f'<a href="{index_url}">&lt;b&gt;device&lt;/b&gt;</a>'
+            )
+            self.assertNotContains(response, "<b>device</b>")
+
+        with self.subTest("Test HIDE_GENERATED_SUBNETS keeps VpnClient IP"):
+            with patch(
+                "openwisp_controller.subnet_division.settings.HIDE_GENERATED_SUBNETS",
+                True,
+            ):
+                response = self.client.get(
+                    reverse(f"admin:{self.ipam_label}_ipaddress_changelist")
+                )
+            self.assertNotContains(response, index_ip.ip_address)
+            self.assertContains(
+                response,
+                f'<a href="{vpn_url}">{vpn_device.name}</a>',
+            )
+
+    def test_changelist_no_n_plus_1_queries(self):
+        changelist_url = reverse(f"admin:{self.ipam_label}_ipaddress_changelist")
+        org = self._get_org()
+        # Warm up cached admin context queries (e.g. unread notifications badge)
+        self.client.get(changelist_url)
+        with self.assertNumQueries(6):
+            response = self.client.get(changelist_url)
+        self.assertEqual(response.status_code, 200)
+        # Confirm query count stays constant as more IPs are added
+        for idx in range(2, 5):
+            cfg = self._create_config(
+                device=self._create_device(
+                    name=f"extra-device-{idx}",
+                    mac_address=f"00:11:22:33:44:7{idx}",
+                    organization=org,
+                )
+            )
+            self._mock_subnet_division_rule(cfg, self.master_subnet, self.rule)
+        self._create_vpn_ip_device(
+            org=org,
+            name="vpn-device-extra",
+            mac_address="00:11:22:33:44:88",
+            subnet_cidr="172.16.1.0/24",
+            vpn_name="wg-vpn-extra",
+        )
+        with self.assertNumQueries(6):
+            response = self.client.get(changelist_url)
+        self.assertEqual(response.status_code, 200)
+
+    def test_related_device_multitenancy_and_shared_ip(self):
+        org1 = self._get_org()
+        org2 = self._create_org(name="org2")
+        org2_subnet = self._create_subnet(
+            name="org2-subnet", subnet="172.17.0.0/24", organization=org2
+        )
+        org2_ip = org2_subnet.request_ip()
+        # Simulate a cross-organization link pointing to org1 device
+        SubnetDivisionIndex.objects.create(
+            rule=self.rule,
+            config=self.config,
+            ip=org2_ip,
+            keyword="cross_org_ip",
+        )
+        # Shared subnet (organization=None) IP linked to org1 device via VpnClient
+        shared_subnet = self._create_subnet(
+            name="shared-subnet", subnet="172.18.0.0/24", organization=None
+        )
+        shared_vpn = self._create_wireguard_vpn(
+            name="shared-wg", subnet=shared_subnet, organization=None
+        )
+        shared_template = self._create_template(
+            name="shared-wg-tpl",
+            type="vpn",
+            vpn=shared_vpn,
+            organization=org1,
+            auto_cert=True,
+            config={},
+        )
+        self.config.templates.add(shared_template)
+        shared_ip = self.config.vpnclient_set.get(vpn=shared_vpn).ip
+
+        administrator = self._create_administrator([org2])
+        self.client.logout()
+        self.client.force_login(administrator)
+
+        with self.subTest("Cross-org IP in org2 subnet hides org1 device name"):
+            response = self.client.get(
+                reverse(f"admin:{self.ipam_label}_ipaddress_changelist")
+            )
+            self.assertContains(response, org2_ip.ip_address)
+            self.assertNotContains(response, self.config.device.name)
+            change_response = self.client.get(
+                reverse(f"admin:{self.ipam_label}_ipaddress_change", args=[org2_ip.pk])
+            )
+            self.assertNotContains(change_response, self.config.device.name)
+
+        with self.subTest("Non-superuser lookup ignores org1 device on shared IP"):
+            model_admin = admin.site._registry[IpAddress]
+            changelist_path = reverse(f"admin:{self.ipam_label}_ipaddress_changelist")
+            request = RequestFactory().get(changelist_path)
+            request.user = administrator
+            superuser_request = RequestFactory().get(changelist_path)
+            superuser_request.user = self._get_admin()
+            with patch(
+                "openwisp_ipam.admin.IpAddressAdmin.get_queryset",
+                return_value=IpAddress.objects.filter(pk=shared_ip.pk),
+            ):
+                qs = model_admin.get_queryset(request)
+                annotated_ip = qs.get(pk=shared_ip.pk)
+                superuser_qs = model_admin.get_queryset(superuser_request)
+                superuser_ip = superuser_qs.get(pk=shared_ip.pk)
+            self.assertIsNotNone(model_admin.related_device(superuser_ip))
+            self.assertIsNone(model_admin.related_device(annotated_ip))
+
 
 class TestDeviceAdmin(
-    SubnetDivisionAdminTestMixin, TestMultitenantAdminMixin, TestCase
+    SubnetDivisionAdminTestMixin,
+    TestWireguardVpnMixin,
+    TestMultitenantAdminMixin,
+    TestCase,
 ):
     ipam_label = "openwisp_ipam"
     config_label = "config"
@@ -228,6 +428,97 @@ class TestDeviceAdmin(
             self.config.device.name,
         )
         self.assertNotContains(response, device2.name)
+
+    def test_ip_address_filter(self):
+        org = self._get_org()
+        device_changelist = reverse(f"admin:{self.config_label}_device_changelist")
+        device2 = self._create_device(
+            name="device-2", mac_address="00:11:22:33:44:56", organization=org
+        )
+        index_ip = (
+            self.config.subnetdivisionindex_set.filter(ip__isnull=False).first().ip
+        )
+        vpn_subnet = self._create_subnet(
+            name="wg-subnet", subnet="172.16.0.0/24", organization=org
+        )
+        vpn = self._create_wireguard_vpn(
+            name="wg-filter", subnet=vpn_subnet, organization=org
+        )
+        vpn_template = self._create_template(
+            name="wg-filter-tpl",
+            type="vpn",
+            vpn=vpn,
+            organization=org,
+            auto_cert=True,
+            config={},
+        )
+        vpn_device = self._create_device(
+            name="vpn-device", mac_address="00:11:22:33:44:77", organization=org
+        )
+        vpn_config = self._create_config(device=vpn_device)
+        vpn_config.templates.add(vpn_template)
+        vpn_ip = vpn_config.vpnclient_set.get().ip
+
+        with self.subTest("Filter by SubnetDivisionIndex IP"):
+            response = self.client.get(
+                f"{device_changelist}?ip_address= {index_ip.ip_address} "
+            )
+            self.assertContains(response, self.config.device.name)
+            self.assertNotContains(response, device2.name)
+            self.assertNotContains(response, vpn_device.name)
+
+        with self.subTest("Filter by VpnClient IP"):
+            response = self.client.get(
+                f"{device_changelist}?ip_address={vpn_ip.ip_address}"
+            )
+            self.assertContains(response, vpn_device.name)
+            self.assertNotContains(response, self.config.device.name)
+            self.assertNotContains(response, device2.name)
+
+        with self.subTest("Invalid IP returns empty queryset cleanly"):
+            response = self.client.get(f"{device_changelist}?ip_address=invalid-ip")
+            self.assertEqual(response.status_code, 200)
+            self.assertContains(response, "Invalid IP address.")
+            self.assertNotContains(response, self.config.device.name)
+            self.assertNotContains(response, vpn_device.name)
+
+    def test_ip_address_filter_multitenancy(self):
+        org2 = self._create_org(name="org2")
+        master_subnet2 = self._get_master_subnet(
+            subnet="10.1.0.0/16", organization=org2
+        )
+        config2 = self._create_config(
+            device=self._create_device(name="org2-device", organization=org2)
+        )
+        rule2 = self._get_vpn_subdivision_rule(
+            number_of_ips=1,
+            number_of_subnets=1,
+            organization=org2,
+            master_subnet=master_subnet2,
+            label="OW2",
+        )
+        self._mock_subnet_division_rule(config2, master_subnet2, rule2)
+        org1_ip = (
+            self.config.subnetdivisionindex_set.filter(ip__isnull=False).first().ip
+        )
+        org2_ip = config2.subnetdivisionindex_set.filter(ip__isnull=False).first().ip
+
+        administrator = self._create_administrator([org2])
+        self.client.logout()
+        self.client.force_login(administrator)
+
+        device_changelist = reverse(f"admin:{self.config_label}_device_changelist")
+        response = self.client.get(
+            f"{device_changelist}?ip_address={org1_ip.ip_address}"
+        )
+        self.assertNotContains(response, self.config.device.name)
+        self.assertNotContains(response, config2.device.name)
+
+        response = self.client.get(
+            f"{device_changelist}?ip_address={org2_ip.ip_address}"
+        )
+        self.assertContains(response, config2.device.name)
+        self.assertNotContains(response, self.config.device.name)
 
     def test_subnet_filter_multitenancy(self):
         # Create subnet and device for another organization

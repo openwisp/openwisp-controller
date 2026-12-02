@@ -378,6 +378,209 @@ class TestConfigApi(
             r2 = self.client.get(path, {"created__lt": d2.created})
             _assert_device_list_filter(response=r2, device=d1)
 
+    @patch.object(app_settings, "WHOIS_CONFIGURED", False)
+    def test_device_list_api_ip_and_subnet_filter(self):
+        org1 = self._create_org(name="org1")
+        org2 = self._create_org(name="org2")
+        master_subnet1 = self._create_subnet(
+            name="org1-master", subnet="10.10.0.0/16", organization=org1
+        )
+        child_subnet1 = self._create_subnet(
+            name="org1-child",
+            subnet="10.10.1.0/24",
+            master_subnet=master_subnet1,
+            organization=org1,
+        )
+        vpn1 = self._create_wireguard_vpn(
+            name="vpn1", subnet=child_subnet1, organization=org1
+        )
+        tpl1 = self._create_template(
+            name="vpn1-tpl",
+            type="vpn",
+            vpn=vpn1,
+            organization=org1,
+            auto_cert=True,
+            config={},
+        )
+        d1 = self._create_device_config(
+            device_opts={
+                "name": "device-org1",
+                "mac_address": "00:11:22:33:44:55",
+                "organization": org1,
+                "last_ip": "192.0.2.10",
+                "management_ip": "192.0.2.11",
+            }
+        )
+        d1.config.templates.add(tpl1)
+        d1_ip = d1.config.vpnclient_set.get().ip
+
+        subnet2 = self._create_subnet(
+            name="org2-subnet", subnet="10.20.0.0/24", organization=org2
+        )
+        vpn2 = self._create_wireguard_vpn(
+            name="vpn2", subnet=subnet2, organization=org2
+        )
+        tpl2 = self._create_template(
+            name="vpn2-tpl",
+            type="vpn",
+            vpn=vpn2,
+            organization=org2,
+            auto_cert=True,
+            config={},
+        )
+        d2 = self._create_device_config(
+            device_opts={
+                "name": "device-org2",
+                "mac_address": "00:11:22:33:44:66",
+                "organization": org2,
+            }
+        )
+        d2.config.templates.add(tpl2)
+        d2_ip = d2.config.vpnclient_set.get().ip
+
+        # Shared subnet/VPN (organization=None) used by a device in org1
+        shared_subnet = self._create_subnet(
+            name="shared-subnet", subnet="10.30.0.0/24", organization=None
+        )
+        shared_vpn = self._create_wireguard_vpn(
+            name="shared-vpn", subnet=shared_subnet, organization=None
+        )
+        shared_tpl = self._create_template(
+            name="shared-vpn-tpl",
+            type="vpn",
+            vpn=shared_vpn,
+            organization=org1,
+            auto_cert=True,
+            config={},
+        )
+        d_shared = self._create_device_config(
+            device_opts={
+                "name": "device-shared",
+                "mac_address": "00:11:22:33:44:77",
+                "organization": org1,
+            }
+        )
+        d_shared.config.templates.add(shared_tpl)
+        d_shared_ip = d_shared.config.vpnclient_set.get().ip
+
+        path = reverse("config_api:device_list")
+
+        def _assert_single_device(response, expected_device):
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data["count"], 1)
+            self.assertEqual(response.data["results"][0]["id"], str(expected_device.pk))
+
+        with self.subTest("Filter by ip_address string and UUID"):
+            # Bypass CreateConfigTemplateMixin's subnetdivision SQL-substring counter
+            with TestCase.assertNumQueries(self, 3):
+                r = self.client.get(f"{path}?ip_address={d1_ip.ip_address}")
+            _assert_single_device(r, d1)
+            with TestCase.assertNumQueries(self, 3):
+                r = self.client.get(f"{path}?ip_address={d1_ip.pk}")
+            _assert_single_device(r, d1)
+
+        with self.subTest("Filter by ip_address excludes last_ip and management_ip"):
+            r = self.client.get(f"{path}?ip_address=192.0.2.10")
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.data["count"], 0)
+            r = self.client.get(f"{path}?ip_address=192.0.2.11")
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.data["count"], 0)
+
+        with self.subTest("Filter by subnet CIDR and UUID (child and master)"):
+            for param in (
+                child_subnet1.subnet,
+                child_subnet1.pk,
+                master_subnet1.subnet,
+                master_subnet1.pk,
+            ):
+                with TestCase.assertNumQueries(self, 3):
+                    r = self.client.get(f"{path}?subnet={param}")
+                _assert_single_device(r, d1)
+
+        with self.subTest("Invalid ip_address or subnet returns HTTP 400"):
+            r_ip = self.client.get(f"{path}?ip_address=not-an-ip")
+            self.assertEqual(r_ip.status_code, 400)
+            r_subnet = self.client.get(f"{path}?subnet=not-a-subnet")
+            self.assertEqual(r_subnet.status_code, 400)
+
+        with self.subTest("LookupError fallback when subnet_division is unavailable"):
+            with patch(
+                "openwisp_controller.config.api.filters.load_model",
+                return_value=None,
+            ):
+                r_ip = self.client.get(f"{path}?ip_address={d1_ip.ip_address}")
+                _assert_single_device(r_ip, d1)
+                r_sub = self.client.get(f"{path}?subnet={child_subnet1.subnet}")
+                _assert_single_device(r_sub, d1)
+
+        with self.subTest("Combine config__templates with ip_address and subnet"):
+            _assert_single_device(
+                self.client.get(
+                    f"{path}?config__templates={tpl1.pk}"
+                    f"&ip_address={d1_ip.ip_address}"
+                ),
+                d1,
+            )
+            _assert_single_device(
+                self.client.get(
+                    f"{path}?config__templates={tpl1.pk}"
+                    f"&subnet={child_subnet1.subnet}"
+                ),
+                d1,
+            )
+            r = self.client.get(
+                f"{path}?config__templates={tpl1.pk}&ip_address={d2_ip.ip_address}"
+            )
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.data["count"], 0)
+            r = self.client.get(
+                f"{path}?config__templates={tpl1.pk}&ip_address=not-an-ip"
+            )
+            self.assertEqual(r.status_code, 400)
+
+        with self.subTest("Org-scoped isolation and shared subnet access"):
+            operator_org1 = self._create_operator(organizations=[org1])
+            self.client.force_login(operator_org1)
+            # Can filter own org1 device and shared-subnet org1 device
+            _assert_single_device(
+                self.client.get(f"{path}?ip_address={d1_ip.ip_address}"), d1
+            )
+            _assert_single_device(
+                self.client.get(f"{path}?ip_address={d_shared_ip.ip_address}"), d_shared
+            )
+            _assert_single_device(
+                self.client.get(f"{path}?subnet={shared_subnet.subnet}"), d_shared
+            )
+            # Cannot filter org2 IP or subnet by string or UUID
+            for query in (
+                f"ip_address={d2_ip.ip_address}",
+                f"ip_address={d2_ip.pk}",
+                f"subnet={subnet2.subnet}",
+                f"subnet={subnet2.pk}",
+            ):
+                r = self.client.get(f"{path}?{query}")
+                self.assertEqual(r.status_code, 200)
+                self.assertEqual(r.data["count"], 0)
+            # Cross-org VpnClient IP in org2 subnet must not leak to org1 operator
+            cross_ip = subnet2.request_ip()
+            VpnClient.objects.filter(config=d1.config, vpn=vpn1).update(ip=cross_ip)
+            r = self.client.get(f"{path}?ip_address={cross_ip.ip_address}")
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.data["count"], 0)
+            r = self.client.get(f"{path}?subnet={subnet2.pk}")
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.data["count"], 0)
+
+            admin_org2 = self._create_administrator(organizations=[org2])
+            self.client.force_login(admin_org2)
+            _assert_single_device(
+                self.client.get(f"{path}?ip_address={d2_ip.ip_address}"), d2
+            )
+            r = self.client.get(f"{path}?subnet={master_subnet1.subnet}")
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.data["count"], 0)
+
     def test_device_filter_templates(self):
         org1 = self._create_org(name="org1")
         org2 = self._create_org(name="org2")
