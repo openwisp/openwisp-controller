@@ -576,9 +576,11 @@ function initCommandWebSockets($, commandWebSocket) {
       .find(".field-modified .readonly")
       .html(getFormattedDateTimeString(data.modified));
 
-    // Fade background color from green/red to white to signify change
+    // Use pale status backgrounds so the command details stay readable during the flash.
     colorCode =
-      data.status == "success" ? "var(--ow-color-success)" : "var(--ow-color-danger)";
+      data.status == "success"
+        ? "var(--message-success-bg)"
+        : "var(--message-error-bg)";
     commandObjectFieldset.css("background-color", colorCode);
     setTimeout(function () {
       commandObjectFieldset.addClass("object-updated");

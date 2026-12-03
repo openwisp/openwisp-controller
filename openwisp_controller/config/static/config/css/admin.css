@@ -382,7 +382,7 @@ button.show-sc {
   max-height: 10em;
   padding: 0.5em;
   overflow: auto;
-  background-color: var(--ow-color-primary-light);
+  background-color: var(--message-error-bg);
 }
 
 @media (max-width: 767px) {
