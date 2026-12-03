@@ -1,5 +1,7 @@
+from ipaddress import ip_address, ip_network
 from uuid import UUID
 
+from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
 from django_filters import rest_framework as filters
 from django_filters.rest_framework import DjangoFilterBackend
@@ -12,6 +14,14 @@ Template = load_model("config", "Template")
 Vpn = load_model("config", "Vpn")
 Device = load_model("config", "Device")
 DeviceGroup = load_model("config", "DeviceGroup")
+IpAddress = load_model("openwisp_ipam", "IpAddress")
+Subnet = load_model("openwisp_ipam", "Subnet")
+
+
+def _has_subnet_division():
+    return (
+        load_model("subnet_division", "SubnetDivisionIndex", required=False) is not None
+    )
 
 
 class BaseConfigAPIFilter(OrganizationManagedFilter):
@@ -75,11 +85,9 @@ class DeviceListFilterBackend(DjangoFilterBackend):
         if config_template_uuid:
             try:
                 # Attempt to convert the uuid string to a UUID object
-                config_template_uuid_obj = UUID(config_template_uuid)
+                UUID(config_template_uuid)
             except ValueError:
                 raise ValidationError({"config__templates": _("Invalid UUID format")})
-            # Add the config__templates filter to the queryset
-            return queryset.filter(config__templates=config_template_uuid_obj)
         return super().filter_queryset(request, queryset, view)
 
 
@@ -92,6 +100,14 @@ class DeviceListFilter(BaseConfigAPIFilter):
         field_name="name",
         lookup_expr="icontains",
     )
+    ip_address = filters.CharFilter(
+        method="filter_ip_address",
+        label=_("IP address"),
+    )
+    subnet = filters.CharFilter(
+        method="filter_subnet",
+        label=_("Subnet"),
+    )
     created__gte = filters.DateTimeFilter(
         field_name="created",
         lookup_expr="gte",
@@ -100,6 +116,63 @@ class DeviceListFilter(BaseConfigAPIFilter):
         field_name="created",
         lookup_expr="lt",
     )
+
+    def _scope_ipam_queryset(self, queryset, org_field="organization"):
+        if not self.request or self.request.user.is_superuser:
+            return queryset
+        organizations = self.request.user.organizations_managed
+        conditions = Q(**{f"{org_field}__in": organizations})
+        if len(organizations):
+            conditions |= Q(**{f"{org_field}__isnull": True})
+        return queryset.filter(conditions)
+
+    def _filter_ipam_queryset(self, queryset, org_field, field, value, parser, error):
+        cleaned = (value or "").strip()
+        scoped_qs = self._scope_ipam_queryset(queryset, org_field=org_field)
+        try:
+            obj_uuid = UUID(cleaned)
+        except ValueError:
+            try:
+                parsed = parser(cleaned)
+            except ValueError:
+                raise ValidationError({field: error})
+            return scoped_qs.filter(**{field: str(parsed)})
+        return scoped_qs.filter(pk=obj_uuid)
+
+    def filter_ip_address(self, queryset, name, value):
+        ip_qs = self._filter_ipam_queryset(
+            IpAddress.objects.all(),
+            org_field="subnet__organization",
+            field="ip_address",
+            value=value,
+            parser=ip_address,
+            error=_("Enter a valid IP address or UUID."),
+        )
+        conditions = Q(config__vpnclient__ip__in=ip_qs)
+        if _has_subnet_division():
+            conditions |= Q(config__subnetdivisionindex__ip__in=ip_qs)
+        return queryset.filter(conditions).distinct()
+
+    def filter_subnet(self, queryset, name, value):
+        subnet_qs = self._filter_ipam_queryset(
+            Subnet.objects.all(),
+            org_field="organization",
+            field="subnet",
+            value=value,
+            parser=lambda val: ip_network(val, strict=False),
+            error=_("Enter a valid subnet CIDR or UUID."),
+        )
+        conditions = (
+            Q(config__vpnclient__ip__subnet__in=subnet_qs)
+            | Q(config__vpnclient__ip__subnet__master_subnet__in=subnet_qs)
+            | Q(config__vpnclient__vpn__subnet__in=subnet_qs)
+            | Q(config__vpnclient__vpn__subnet__master_subnet__in=subnet_qs)
+        )
+        if _has_subnet_division():
+            conditions |= Q(config__subnetdivisionindex__subnet__in=subnet_qs) | Q(
+                config__subnetdivisionindex__subnet__master_subnet__in=subnet_qs
+            )
+        return queryset.filter(conditions).distinct()
 
     def _set_valid_filterform_lables(self):
         self.filters["group"].label = _("Device group")

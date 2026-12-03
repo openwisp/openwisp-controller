@@ -151,6 +151,37 @@ Important notes for using Subnet Division
   <device_rule>` can be employed, requiring only :ref:`the creation of a
   subnet and a subnet division rule <step1_rule>`.
 
+Finding Devices Linked to IP Addresses and Subnets
+--------------------------------------------------
+
+When ``openwisp_controller.subnet_division`` is enabled, you can trace
+which device owns an IP address or subnet directly from the admin UI:
+
+- **IPAM -> Subnets**: Subnets associated with a device via a Subnet
+  Division Rule show a **Related device** link in both the list view and
+  the read-only detail field, whereas top-level subnets show a **See all
+  devices** link even when no device is directly linked. Clicking either
+  link opens the filtered **Devices** list.
+- **IPAM -> IP Addresses**: IP addresses associated with a device (via a
+  Subnet Division Rule or a VPN client IP) show a **Related device** link
+  in both the list view and the read-only detail field. Clicking the link
+  opens the filtered **Devices** list.
+- **Devices**: Use the **By subnet** or **By IP address** sidebar filters
+  to locate the device linked to a specific subnet or IP address. Entering
+  an invalid IP address in the **By IP address** filter displays an error
+  message (``Invalid IP address.``).
+
+.. note::
+
+    When
+    ``OPENWISP_CONTROLLER_HIDE_AUTOMATICALLY_GENERATED_SUBNETS_AND_IPS``
+    is enabled (see :doc:`settings`), automatically generated subnets and
+    IP addresses indexed by Subnet Division Rules are excluded from the
+    admin querysets, so those records and their **Related device** links
+    are not shown in the **IPAM -> Subnets** or **IPAM -> IP Addresses**
+    list or detail views. The **Devices** admin sidebar filters (**By
+    subnet** and **By IP address**) still work regardless.
+
 Limitations of Subnet Division Rules
 ------------------------------------
 
