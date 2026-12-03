@@ -482,6 +482,41 @@ class TestDevice(
         # Status must remain "deactivated" — no config push is initiated.
         self.assertEqual(device.config.status, "deactivated")
 
+    def test_manage_devices_group_templates_continues_after_device_without_config(
+        self,
+    ):
+        org = self._get_org()
+        old_template = self._create_template(name="old-template", organization=org)
+        new_template = self._create_template(name="new-template", organization=org)
+        old_group = self._create_device_group(name="old-group", organization=org)
+        new_group = self._create_device_group(name="new-group", organization=org)
+        empty_group = self._create_device_group(name="empty-group", organization=org)
+        old_group.templates.add(old_template)
+        new_group.templates.add(new_template)
+        # First device has no config and moves to an empty group
+        device_without_config = self._create_device(
+            name="no-config-device",
+            mac_address="00:11:22:33:44:55",
+            organization=org,
+            group=empty_group,
+        )
+        # Second device has a config with old_template moving to new_group
+        device_with_config = self._create_device(
+            name="with-config-device",
+            mac_address="00:11:22:33:44:66",
+            organization=org,
+            group=old_group,
+        )
+        device_with_config.config.templates.add(old_template)
+        Device.manage_devices_group_templates(
+            [device_without_config.pk, device_with_config.pk],
+            [empty_group.pk, old_group.pk],
+            new_group.pk,
+        )
+        device_with_config.config.refresh_from_db()
+        self.assertNotIn(old_template, device_with_config.config.templates.all())
+        self.assertIn(new_template, device_with_config.config.templates.all())
+
     @mock.patch.object(app_settings, "WHOIS_CONFIGURED", True)
     def test_changed_checked_fields_no_duplicates(self):
         """Ensure `_changed_checked_fields` contains `last_ip` only once.
