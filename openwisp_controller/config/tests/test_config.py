@@ -4,10 +4,11 @@ from copy import deepcopy
 from io import StringIO
 from unittest.mock import Mock, call, patch
 
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.db import models
-from django.db.transaction import atomic
+from django.db.transaction import atomic, set_rollback
 from django.test import TestCase
 from django.test.testcases import TransactionTestCase
 from netjsonconfig import OpenWrt
@@ -262,7 +263,8 @@ class TestConfig(
                 old_checksum = c.checksum
                 c.config["general"]["timezone"] = "Europe/Rome"
                 c.full_clean()
-                c.save()
+                with self.captureOnCommitCallbacks(execute=True):
+                    c.save()
                 del c.backend_instance
                 self.assertNotEqual(c.checksum, old_checksum)
                 self.assertEqual(c.get_cached_checksum(), c.checksum)
@@ -272,7 +274,8 @@ class TestConfig(
             with patch.object(base_config_logger, "debug") as mocked_debug:
                 old_checksum = c.checksum
                 template = self._create_template()
-                c.templates.add(template)
+                with self.captureOnCommitCallbacks(execute=True):
+                    c.templates.add(template)
                 del c.backend_instance
                 self.assertNotEqual(c.checksum, old_checksum)
                 self.assertEqual(c.get_cached_checksum(), c.checksum)
@@ -281,7 +284,8 @@ class TestConfig(
         with self.subTest("cache invalidation works when config is deactivated"):
             with patch.object(base_config_logger, "debug") as mocked_debug:
                 old_checksum = c.checksum
-                c.deactivate()
+                with self.captureOnCommitCallbacks(execute=True):
+                    c.deactivate()
                 del c.backend_instance
                 self.assertNotEqual(c.checksum, old_checksum)
                 self.assertEqual(c.get_cached_checksum(), c.checksum)
@@ -881,7 +885,7 @@ class TestConfig(
         with self.subTest("Changes made to the config object"):
             config.templates.add(self._create_template())
             config.config = {"general": {"description": "test"}}
-            with self.assertNumQueries(4):
+            with self.assertNumQueries(3):
                 config._check_changes()
 
     def test_config_get_system_context(self):
@@ -1140,19 +1144,13 @@ class TestTransactionConfig(
         )
         config.templates.add(vpn_template)
         config.refresh_from_db()
-        with patch("django.core.cache.cache.delete") as mocked_delete:
-            # Comparing checksum values after deleting backend instance
-            # makes the test bogus. Hence assertion for cache.delete is required
-            old_checksum = config.checksum
-            vpnclient_cert = config.vpnclient_set.first().cert
-            vpnclient_cert.renew()
-            # An additional call from cache invalidation of
-            # DeviceGroupCommonName View
-            self.assertEqual(mocked_delete.call_count, 3)
-            del config.backend_instance
-            self.assertNotEqual(config.get_cached_checksum(), old_checksum)
-            config.refresh_from_db()
-            self.assertEqual(config.status, "modified")
+        old_checksum = config.get_cached_checksum()
+        vpnclient_cert = config.vpnclient_set.first().cert
+        vpnclient_cert.renew()
+        self.assertNotEqual(config.get_cached_checksum(), old_checksum)
+        config.refresh_from_db()
+        self.assertEqual(config.get_cached_checksum(), config.checksum_db)
+        self.assertEqual(config.status, "modified")
 
     def test_device_os_change_updates_config_checksum(self):
         org = self._get_org()
@@ -1323,6 +1321,81 @@ class TestTransactionConfig(
         self.assertNotEqual(config.checksum_db, old_checksum_db)
         self.assertEqual(config.checksum_db, config.checksum)
         self.assertEqual(config.status, "modified")
+
+    def test_checksum_cache_invalidation_waits_for_commit(self):
+        config = self._create_config(organization=self._get_org())
+        old_checksum = config.get_cached_checksum()
+        new_checksum = "b" * 32
+        with atomic():
+            Config.objects.filter(pk=config.pk).update(checksum_db=new_checksum)
+            config.invalidate_checksum_cache()
+            self.assertEqual(config.get_cached_checksum(), old_checksum)
+        self.assertEqual(config.get_cached_checksum(), new_checksum)
+
+    def test_checksum_cache_invalidation_is_discarded_on_rollback(self):
+        config = self._create_config(organization=self._get_org())
+        old_checksum = config.get_cached_checksum()
+        cache_key = config.get_cached_checksum.get_cache_key(config)
+        with atomic():
+            Config.objects.filter(pk=config.pk).update(checksum_db="c" * 32)
+            config.invalidate_checksum_cache()
+            set_rollback(True)
+        config.refresh_from_db()
+        self.assertEqual(config.checksum_db, old_checksum)
+        self.assertEqual(cache.get(cache_key), old_checksum)
+        self.assertEqual(config.get_cached_checksum(), old_checksum)
+
+    def test_template_checksum_cache_changes_only_after_batch_commit(self):
+        template = self._create_template()
+        config = self._create_config(organization=self._get_org())
+        config.templates.add(template)
+        old_checksum = config.get_cached_checksum()
+        template.config["interfaces"][0]["name"] = "eth1"
+        # Exercise the worker's transaction, without scheduling another worker.
+        Template.objects.filter(pk=template.pk).update(config=template.config)
+        with atomic():
+            template._update_related_config_status()
+            self.assertEqual(config.get_cached_checksum(), old_checksum)
+        config.refresh_from_db()
+        self.assertNotEqual(config.checksum_db, old_checksum)
+        self.assertEqual(config.get_cached_checksum(), config.checksum_db)
+
+    def test_checksum_cache_hit_does_not_query_database(self):
+        config = self._create_config(organization=self._get_org())
+        checksum = config.get_cached_checksum()
+        with self.assertNumQueries(0):
+            self.assertEqual(config.get_cached_checksum(), checksum)
+
+    def test_config_save_invalidates_checksum_cache_after_database_write(self):
+        config = self._create_config(organization=self._get_org())
+        old_checksum = config.get_cached_checksum()
+        config.config["general"]["timezone"] = "Europe/Rome"
+        check_changes = config._check_changes
+
+        def poll_before_database_write():
+            result = check_changes()
+            polling_config = Config.objects.get(pk=config.pk)
+            self.assertEqual(polling_config.get_cached_checksum(), old_checksum)
+            return result
+
+        with patch.object(
+            config, "_check_changes", side_effect=poll_before_database_write
+        ):
+            config.save()
+        config.refresh_from_db()
+        self.assertNotEqual(config.checksum_db, old_checksum)
+        self.assertEqual(config.get_cached_checksum(), config.checksum_db)
+
+    def test_partial_config_save_persists_checksum_with_configuration(self):
+        config = self._create_config(organization=self._get_org())
+        old_checksum = config.get_cached_checksum()
+        config.config["general"]["timezone"] = "Europe/Rome"
+        config.save(update_fields=["config"])
+        config.refresh_from_db()
+        self.assertEqual(config.config["general"]["timezone"], "Europe/Rome")
+        self.assertNotEqual(config.checksum_db, old_checksum)
+        self.assertEqual(config.checksum_db, config.checksum)
+        self.assertEqual(config.get_cached_checksum(), config.checksum_db)
 
 
 class TestCacheDependency(CreateConfigTemplateMixin, CreateDeviceGroupMixin, TestCase):
