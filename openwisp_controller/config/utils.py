@@ -1,5 +1,6 @@
 import logging
 import time
+from uuid import UUID
 
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
@@ -269,3 +270,51 @@ def handle_error_notification(task_key, sleep_time=False, **kwargs):
     if cached_value != "error":
         cache.set(task_key, "error", timeout=None)
         send_api_task_notification("error", sleep_time=sleep_time, **kwargs)
+
+
+def scope_ipam_queryset(queryset, request=None, org_field="organization"):
+    """Restrict IPAM queryset to organizations managed by a non-superuser."""
+    if not request or request.user.is_superuser:
+        return queryset
+    organizations = request.user.organizations_managed
+    conditions = Q(**{f"{org_field}__in": organizations})
+    if len(organizations):
+        conditions |= Q(**{f"{org_field}__isnull": True})
+    return queryset.filter(conditions)
+
+
+def filter_ipam_queryset(
+    queryset, value, parser, field, request=None, org_field="organization"
+):
+    """Scope an IPAM queryset by organization and filter by UUID or parsed value."""
+    cleaned = (value or "").strip()
+    scoped_qs = scope_ipam_queryset(queryset, request=request, org_field=org_field)
+    try:
+        obj_uuid = UUID(cleaned)
+    except ValueError:
+        parsed = parser(cleaned)
+        return scoped_qs.filter(**{field: str(parsed)})
+    return scoped_qs.filter(pk=obj_uuid)
+
+
+def get_devices_for_ip_queryset(ip_qs, include_subnet_division=True):
+    """Return Q filter matching Devices linked to IPs in ``ip_qs``."""
+    conditions = Q(config__vpnclient__ip__in=ip_qs)
+    if include_subnet_division:
+        conditions |= Q(config__subnetdivisionindex__ip__in=ip_qs)
+    return conditions
+
+
+def get_devices_for_subnet_queryset(subnet_qs, include_subnet_division=True):
+    """Return Q filter matching Devices linked to Subnets in ``subnet_qs``."""
+    conditions = (
+        Q(config__vpnclient__ip__subnet__in=subnet_qs)
+        | Q(config__vpnclient__ip__subnet__master_subnet__in=subnet_qs)
+        | Q(config__vpnclient__vpn__subnet__in=subnet_qs)
+        | Q(config__vpnclient__vpn__subnet__master_subnet__in=subnet_qs)
+    )
+    if include_subnet_division:
+        conditions |= Q(config__subnetdivisionindex__subnet__in=subnet_qs) | Q(
+            config__subnetdivisionindex__subnet__master_subnet__in=subnet_qs
+        )
+    return conditions

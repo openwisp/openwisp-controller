@@ -19,7 +19,7 @@ from swapper import load_model
 from openwisp_controller.config import settings as config_app_settings
 from openwisp_controller.config.tests.utils import (
     CreateConfigTemplateMixin,
-    CreateDeviceMixin,
+    TestWireguardVpnMixin,
 )
 from openwisp_controller.tests.utils import TestAdminMixin
 from openwisp_utils.tests import AssertNumQueriesSubTestMixin, capture_any_output
@@ -568,7 +568,8 @@ class TestGeoApi(
     AssertNumQueriesSubTestMixin,
     TestGeoMixin,
     TestAdminMixin,
-    CreateDeviceMixin,
+    CreateConfigTemplateMixin,
+    TestWireguardVpnMixin,
     TestCase,
 ):
     object_model = Device
@@ -1503,6 +1504,45 @@ class TestGeoApi(
             # make sure device_b is in the api response
             r2 = self.client.get(f"{path}?with_geo=true")
             _assert_device_list_with_geo_filter(response=r2, device=device_b)
+
+        with self.subTest("Test geo filter preserves ip_address and subnet filters"):
+            self._create_device(
+                name="device-c",
+                mac_address="00:11:22:33:44:99",
+                organization=org_a,
+            )
+            subnet_a = self._create_subnet(
+                name="geo-subnet", subnet="10.60.0.0/24", organization=org_a
+            )
+            vpn_a = self._create_wireguard_vpn(
+                name="geo-vpn", subnet=subnet_a, organization=org_a
+            )
+            tpl_a = self._create_template(
+                name="geo-vpn-tpl",
+                type="vpn",
+                vpn=vpn_a,
+                organization=org_a,
+                auto_cert=True,
+                config={},
+            )
+            self._create_config(device=device_a)
+            device_a.config.templates.add(tpl_a)
+            ip_a = device_a.config.vpnclient_set.get().ip
+            for query in (
+                f"with_geo=false&ip_address={ip_a.ip_address}",
+                f"with_geo=false&subnet={subnet_a.subnet}",
+            ):
+                r = self.client.get(f"{path}?{query}")
+                self.assertEqual(r.status_code, 200)
+                self.assertEqual(r.data["count"], 1)
+                self.assertEqual(r.data["results"][0]["id"], str(device_a.pk))
+            for query in (
+                "with_geo=false&ip_address=10.60.0.254",
+                "with_geo=false&subnet=10.61.0.0/24",
+            ):
+                r = self.client.get(f"{path}?{query}")
+                self.assertEqual(r.status_code, 200)
+                self.assertEqual(r.data["count"], 0)
 
     def test_filter_devices_by_location(self):
         org = self._create_org()

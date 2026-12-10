@@ -1,17 +1,33 @@
+from ipaddress import ip_address, ip_network
 from uuid import UUID
 
 from django.utils.translation import gettext_lazy as _
 from django_filters import rest_framework as filters
 from django_filters.rest_framework import DjangoFilterBackend
+from django_filters.utils import translate_validation
 from rest_framework.exceptions import ValidationError
 from swapper import load_model
 
 from openwisp_users.api.filters import OrganizationManagedFilter
 
+from ..utils import (
+    filter_ipam_queryset,
+    get_devices_for_ip_queryset,
+    get_devices_for_subnet_queryset,
+)
+
 Template = load_model("config", "Template")
 Vpn = load_model("config", "Vpn")
 Device = load_model("config", "Device")
 DeviceGroup = load_model("config", "DeviceGroup")
+IpAddress = load_model("openwisp_ipam", "IpAddress")
+Subnet = load_model("openwisp_ipam", "Subnet")
+
+
+def _has_subnet_division():
+    return (
+        load_model("subnet_division", "SubnetDivisionIndex", required=False) is not None
+    )
 
 
 class BaseConfigAPIFilter(OrganizationManagedFilter):
@@ -66,20 +82,38 @@ class VPNListFilter(BaseConfigAPIFilter):
 
 
 class DeviceListFilterBackend(DjangoFilterBackend):
+    def _filter_with_stripped_templates(self, request, queryset, view):
+        filterset_class = self.get_filterset_class(view, queryset)
+        if filterset_class is None:
+            return queryset
+        kwargs = self.get_filterset_kwargs(request, queryset, view)
+        data = kwargs["data"].copy()
+        data.pop("config__templates", None)
+        kwargs["data"] = data
+        filterset = filterset_class(**kwargs)
+        if not filterset.is_valid() and self.raise_exception:
+            raise translate_validation(filterset.errors)
+        return filterset.qs
+
     def filter_queryset(self, request, queryset, view):
         """
         Validate that the request parameters contain
         a valid configuration template uuid format
         """
-        config_template_uuid = request.query_params.get("config__templates")
-        if config_template_uuid:
-            try:
-                # Attempt to convert the uuid string to a UUID object
-                config_template_uuid_obj = UUID(config_template_uuid)
-            except ValueError:
-                raise ValidationError({"config__templates": _("Invalid UUID format")})
-            # Add the config__templates filter to the queryset
-            return queryset.filter(config__templates=config_template_uuid_obj)
+        if "config__templates" in request.query_params:
+            config_template_uuid = (
+                request.query_params.get("config__templates") or ""
+            ).strip()
+            if config_template_uuid:
+                try:
+                    # Attempt to convert the uuid string to a UUID object
+                    config_template_uuid_obj = UUID(config_template_uuid)
+                except ValueError:
+                    raise ValidationError(
+                        {"config__templates": _("Invalid UUID format")}
+                    )
+                queryset = queryset.filter(config__templates=config_template_uuid_obj)
+            return self._filter_with_stripped_templates(request, queryset, view)
         return super().filter_queryset(request, queryset, view)
 
 
@@ -92,6 +126,14 @@ class DeviceListFilter(BaseConfigAPIFilter):
         field_name="name",
         lookup_expr="icontains",
     )
+    ip_address = filters.CharFilter(
+        method="filter_ip_address",
+        label=_("IP address"),
+    )
+    subnet = filters.CharFilter(
+        method="filter_subnet",
+        label=_("Subnet"),
+    )
     created__gte = filters.DateTimeFilter(
         field_name="created",
         lookup_expr="gte",
@@ -100,6 +142,42 @@ class DeviceListFilter(BaseConfigAPIFilter):
         field_name="created",
         lookup_expr="lt",
     )
+
+    def filter_ip_address(self, queryset, name, value):
+        try:
+            ip_qs = filter_ipam_queryset(
+                IpAddress.objects.all(),
+                value=value,
+                parser=ip_address,
+                field="ip_address",
+                request=self.request,
+                org_field="subnet__organization",
+            )
+        except ValueError:
+            raise ValidationError(
+                {"ip_address": _("Enter a valid IP address or UUID.")}
+            )
+        conditions = get_devices_for_ip_queryset(
+            ip_qs, include_subnet_division=_has_subnet_division()
+        )
+        return queryset.filter(conditions).distinct()
+
+    def filter_subnet(self, queryset, name, value):
+        try:
+            subnet_qs = filter_ipam_queryset(
+                Subnet.objects.all(),
+                value=value,
+                parser=lambda val: ip_network(val, strict=False),
+                field="subnet",
+                request=self.request,
+                org_field="organization",
+            )
+        except ValueError:
+            raise ValidationError({"subnet": _("Enter a valid subnet CIDR or UUID.")})
+        conditions = get_devices_for_subnet_queryset(
+            subnet_qs, include_subnet_division=_has_subnet_division()
+        )
+        return queryset.filter(conditions).distinct()
 
     def _set_valid_filterform_lables(self):
         self.filters["group"].label = _("Device group")
