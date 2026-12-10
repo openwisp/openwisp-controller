@@ -6,9 +6,11 @@ from swapper import load_model
 from .utils import TestGeoMixin
 
 Device = load_model("config", "Device")
+DeviceGroup = load_model("config", "DeviceGroup")
 Location = load_model("geo", "Location")
 FloorPlan = load_model("geo", "FloorPlan")
 DeviceLocation = load_model("geo", "DeviceLocation")
+DeviceGroupLocation = load_model("geo", "DeviceGroupLocation")
 
 
 class TestModels(TestGeoMixin, BaseTestModels, TestCase):
@@ -27,3 +29,83 @@ class TestModels(TestGeoMixin, BaseTestModels, TestCase):
             self.assertIn("location", e.message_dict)
         else:
             self.fail("ValidationError not raised")
+
+    def test_device_group_location_org_validation(self):
+        org1 = self._create_organization(name="org1")
+        org2 = self._create_organization(name="org2")
+        group = DeviceGroup.objects.create(name="group-org1", organization=org1)
+        loc = self._create_location(organization=org2)
+        dgl = DeviceGroupLocation(content_object=group, location=loc)
+        with self.assertRaises(ValidationError) as ctx:
+            dgl.full_clean()
+        self.assertIn("location", ctx.exception.message_dict)
+
+    def test_device_group_location_auto_assigned_on_device_create_and_update(self):
+        org = self._create_organization()
+        loc = self._create_location(organization=org, type="indoor")
+        floorplan = self._create_floorplan(location=loc)
+        group = DeviceGroup.objects.create(name="group-with-loc", organization=org)
+        DeviceGroupLocation.objects.create(
+            content_object=group,
+            location=loc,
+            floorplan=floorplan,
+            indoor="-140.38620,40.369227",
+        )
+
+        # Assigned on device creation
+        device1 = Device.objects.create(
+            name="device-create",
+            mac_address="00:11:22:33:44:01",
+            hardware_id="1111",
+            organization=org,
+            group=group,
+        )
+        dl1 = DeviceLocation.objects.get(content_object=device1)
+        self.assertEqual(dl1.location, loc)
+        self.assertEqual(dl1.floorplan, floorplan)
+        self.assertEqual(dl1.indoor, "-140.38620,40.369227")
+
+        # Assigned on device group update
+        device2 = Device.objects.create(
+            name="device-update",
+            mac_address="00:11:22:33:44:02",
+            hardware_id="2222",
+            organization=org,
+        )
+        self.assertFalse(DeviceLocation.objects.filter(content_object=device2).exists())
+        device2.group = group
+        device2.save()
+        dl2 = DeviceLocation.objects.get(content_object=device2)
+        self.assertEqual(dl2.location, loc)
+        self.assertEqual(dl2.floorplan, floorplan)
+
+    def test_device_group_location_preserves_existing_device_location(self):
+        org = self._create_organization()
+        manual_loc = self._create_location(name="manual-loc", organization=org)
+        group_loc = self._create_location(name="group-loc", organization=org)
+        group = DeviceGroup.objects.create(name="group-with-loc", organization=org)
+        DeviceGroupLocation.objects.create(content_object=group, location=group_loc)
+        device = Device.objects.create(
+            name="device-manual",
+            mac_address="00:11:22:33:44:03",
+            hardware_id="3333",
+            organization=org,
+        )
+        DeviceLocation.objects.create(content_object=device, location=manual_loc)
+
+        device.group = group
+        device.save()
+        dl = DeviceLocation.objects.get(content_object=device)
+        self.assertEqual(dl.location, manual_loc)
+
+    def test_device_group_without_location_does_not_create_device_location(self):
+        org = self._create_organization()
+        group = DeviceGroup.objects.create(name="group-no-loc", organization=org)
+        device = Device.objects.create(
+            name="device-no-loc",
+            mac_address="00:11:22:33:44:04",
+            hardware_id="4444",
+            organization=org,
+            group=group,
+        )
+        self.assertFalse(DeviceLocation.objects.filter(content_object=device).exists())

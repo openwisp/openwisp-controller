@@ -3095,6 +3095,10 @@ class TestDeviceGroupAdminTransaction(
         p.update(self._additional_params)
         p.update(kwargs)
         p["organization"] = org.pk
+        p.setdefault("devicegrouplocation-TOTAL_FORMS", 0)
+        p.setdefault("devicegrouplocation-INITIAL_FORMS", 0)
+        p.setdefault("devicegrouplocation-MIN_NUM_FORMS", 0)
+        p.setdefault("devicegrouplocation-MAX_NUM_FORMS", 1)
         if p.get("templates"):
             p["templates"] = ",".join([str(t.pk) for t in p["templates"]])
         return p
