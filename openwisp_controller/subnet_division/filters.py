@@ -49,7 +49,9 @@ class SubnetFilter(SimpleInputFilter):
                     | Q(config__subnetdivisionindex__subnet__subnet=value)
                 ).distinct()
             except ValidationError:
-                messages.error(request, _("Invalid subnet."))
+                if not getattr(request, "_invalid_subnet_error_emitted", False):
+                    messages.error(request, _("Invalid subnet."))
+                    request._invalid_subnet_error_emitted = True
                 return queryset
 
 

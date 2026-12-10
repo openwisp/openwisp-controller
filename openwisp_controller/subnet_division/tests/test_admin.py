@@ -241,6 +241,19 @@ class TestDeviceAdmin(
             self.assertContains(response, self.config.device.name)
             self.assertContains(response, device2.name)
 
+        with self.subTest("Invalid subnet with facets emits error once per request"):
+            response = self.client.get(
+                f"{device_changelist}?subnet=not-a-subnet&_facets=1"
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertContains(
+                response, '<li class="error">Invalid subnet.</li>', count=1
+            )
+            self.assertContains(response, self.config.device.name)
+            self.assertContains(response, device2.name)
+            followup_response = self.client.get(device_changelist)
+            self.assertNotContains(followup_response, '<li class="error">')
+
         with self.subTest("Empty subnet filter value does not error"):
             response = self.client.get(f"{device_changelist}?subnet=")
             self.assertEqual(response.status_code, 200)
