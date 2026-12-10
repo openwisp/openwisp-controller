@@ -1,4 +1,5 @@
-from django.contrib import admin
+from django.contrib import admin, messages
+from django.core.exceptions import ValidationError
 from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
 from swapper import load_model
@@ -34,14 +35,22 @@ class SubnetFilter(SimpleInputFilter):
     title = _("subnet")
 
     def queryset(self, request, queryset):
-        if self.value() is not None:
+        value = self.value()
+        if value is not None:
+            value = value.strip()
+            if not value:
+                return queryset
             master_subnet_key = (
                 "config__subnetdivisionindex__subnet__master_subnet__subnet"
             )
-            return queryset.filter(
-                Q(**{master_subnet_key: self.value()})
-                | Q(config__subnetdivisionindex__subnet__subnet=self.value())
-            ).distinct()
+            try:
+                return queryset.filter(
+                    Q(**{master_subnet_key: value})
+                    | Q(config__subnetdivisionindex__subnet__subnet=value)
+                ).distinct()
+            except ValidationError:
+                messages.error(request, _("Invalid subnet."))
+                return queryset
 
 
 class DeviceFilter(SimpleInputFilter):
