@@ -274,6 +274,24 @@ HZAAAAgAhZz8ve4sK9Wbopq43Cu2kQDgX4NoA6W+FCmxCKf5AhYIzYQxIqyCazd7MrjCwS""",
                 dc2.connect()
             mocked_conn.assert_called_once()
 
+    def test_connect_does_not_reenable_connection_disabled_during_login(self):
+        dc = self._create_device_connection()
+
+        def disable_connection():
+            DeviceConnection.objects.filter(pk=dc.pk).update(enabled=False)
+
+        with mock.patch.object(
+            dc.connector_instance, "connect", side_effect=disable_connection
+        ):
+            with catch_signal(is_working_changed) as handler:
+                dc.connect()
+        handler.assert_called_once()
+        dc.refresh_from_db()
+        self.assertEqual(dc.enabled, False)
+        self.assertEqual(dc.is_working, True)
+        self.assertEqual(dc.failure_reason, "")
+        self.assertIsNotNone(dc.last_attempt)
+
     def test_credentials_schema(self):
         # unrecognized parameter
         try:
