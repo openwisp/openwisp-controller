@@ -34,7 +34,7 @@ from ..tasks import auto_add_credentials_to_devices, launch_command
 logger = logging.getLogger(__name__)
 
 
-def _save_without_resurrecting(instance):
+def _save_without_resurrecting(instance, update_fields=None):
     """
     Save an existing object without recreating it if its row was deleted by a
     concurrent task. Plain save() may fall back to INSERT when UPDATE affects no
@@ -43,8 +43,11 @@ def _save_without_resurrecting(instance):
     if instance._state.adding:
         instance.save()
         return
+    save_kwargs = {"force_update": True}
+    if update_fields is not None:
+        save_kwargs["update_fields"] = update_fields
     try:
-        instance.save(force_update=True)
+        instance.save(**save_kwargs)
     except DatabaseError:
         if instance._meta.model.objects.filter(pk=instance.pk).exists():
             logger.error(
@@ -389,7 +392,17 @@ class AbstractDeviceConnection(ConnectorMixin, TimeStampedEditableModel):
             self.failure_reason = ""
         finally:
             self.last_attempt = timezone.now()
-            self._save_without_resurrecting()
+            # Save only the probe result. A full save would write back stale
+            # values for fields changed while the slow login was running, for
+            # example an operator disabling this connection in the admin.
+            self._save_without_resurrecting(
+                update_fields=[
+                    "is_working",
+                    "failure_reason",
+                    "last_attempt",
+                    "modified",
+                ]
+            )
         return self.is_working
 
     def disconnect(self):
@@ -412,8 +425,8 @@ class AbstractDeviceConnection(ConnectorMixin, TimeStampedEditableModel):
         self._initial_is_working = self.is_working
         self._initial_failure_reason = self.failure_reason
 
-    def _save_without_resurrecting(self):
-        _save_without_resurrecting(self)
+    def _save_without_resurrecting(self, update_fields=None):
+        _save_without_resurrecting(self, update_fields=update_fields)
 
     def send_is_working_changed_signal(self):
         if self.device.is_fully_deactivated():
