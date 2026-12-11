@@ -47,9 +47,6 @@ def _save_without_resurrecting(instance, update_fields=None):
     Save an existing object without recreating it if its row was deleted by a
     concurrent task. Plain save() may fall back to INSERT when UPDATE affects no
     rows, so use force_update=True and ignore only the missing-row case.
-    When update_fields is given for an existing object, only those fields are
-    written, so stale in-memory values cannot overwrite changes made
-    concurrently while a long operation was running.
     """
     if instance._state.adding:
         instance.save()
