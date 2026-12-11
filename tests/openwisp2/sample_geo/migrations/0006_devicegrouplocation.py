@@ -9,6 +9,10 @@ from django.db import migrations, models
 
 import openwisp_users.mixins
 
+from openwisp_controller.geo.migrations import (
+    assign_device_group_location_permissions_to_groups,
+)
+
 
 class Migration(migrations.Migration):
 
@@ -86,5 +90,9 @@ class Migration(migrations.Migration):
                 "abstract": False,
             },
             bases=(openwisp_users.mixins.ValidateOrgMixin, models.Model),
+        ),
+        migrations.RunPython(
+            assign_device_group_location_permissions_to_groups,
+            reverse_code=migrations.RunPython.noop,
         ),
     ]

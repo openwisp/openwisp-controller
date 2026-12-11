@@ -105,10 +105,7 @@ class GeoConfig(LociConfig):
         ).first()
         if not group_location or not group_location.location_id:
             return
-        (
-            device_location,
-            created,
-        ) = self.device_location_model.objects.get_or_create(
+        device_location, created = self.device_location_model.objects.get_or_create(
             content_object=instance,
             defaults={
                 "location": group_location.location,

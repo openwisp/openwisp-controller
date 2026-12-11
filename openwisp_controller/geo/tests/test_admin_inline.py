@@ -164,5 +164,13 @@ class TestAdminInline(
         dl = DeviceLocation.objects.get(content_object=device)
         self.assertEqual(dl.location, group_loc)
 
+    def test_device_group_location_admin_inline_administrator(self):
+        admin = self._create_administrator([self.organization])
+        self.client.force_login(admin)
+        add_url = reverse(f"admin:{DeviceGroup._meta.app_label}_devicegroup_add")
+        res = self.client.get(add_url)
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, "devicegrouplocation")
+
 
 del BaseTestAdminInline
