@@ -1,3 +1,5 @@
+from unittest import mock
+
 from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django_loci.tests.base.test_models import BaseTestModels
@@ -115,6 +117,38 @@ class TestModels(TestGeoMixin, BaseTestModels, TestCase):
         device.save()
         dl = DeviceLocation.objects.get(content_object=device)
         self.assertEqual(dl.location, group_loc)
+
+    def test_device_group_location_preserves_concurrent_manual_location(self):
+        org = self._create_organization()
+        group_loc = self._create_location(name="group-loc", organization=org)
+        manual_loc = self._create_location(name="manual-loc", organization=org)
+        group = DeviceGroup.objects.create(name="group-with-loc", organization=org)
+        DeviceGroupLocation.objects.create(content_object=group, location=group_loc)
+        device = Device.objects.create(
+            name="device-concurrent-loc",
+            mac_address="00:11:22:33:44:06",
+            hardware_id="6666",
+            organization=org,
+        )
+        DeviceLocation.objects.create(content_object=device, location=None)
+
+        orig_get_or_create = DeviceLocation.objects.get_or_create
+
+        def get_or_create_with_concurrent_update(*args, **kwargs):
+            dl, created = orig_get_or_create(*args, **kwargs)
+            DeviceLocation.objects.filter(pk=dl.pk).update(location=manual_loc)
+            return dl, created
+
+        with mock.patch.object(
+            DeviceLocation.objects,
+            "get_or_create",
+            side_effect=get_or_create_with_concurrent_update,
+        ):
+            device.group = group
+            device.save()
+
+        dl = DeviceLocation.objects.get(content_object=device)
+        self.assertEqual(dl.location, manual_loc)
 
     def test_device_group_without_location_does_not_create_device_location(self):
         org = self._create_organization()
