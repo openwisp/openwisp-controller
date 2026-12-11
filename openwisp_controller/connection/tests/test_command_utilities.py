@@ -1,7 +1,11 @@
+from unittest.mock import patch
+from uuid import uuid4
+
 from django.core.exceptions import ImproperlyConfigured
 from django.test import TestCase
 
 from .. import commands
+from ..base.models import AbstractCommand
 
 
 class TestCommandUtilities(TestCase):
@@ -59,3 +63,32 @@ class TestCommandUtilities(TestCase):
         with self.subTest("Test re-unregistering command choice"):
             with self.assertRaises(ImproperlyConfigured):
                 commands._unregister_command_choice("new_command")
+
+    def test_get_org_schema_with_uuid_organization_id(self):
+        organization_id = uuid4()
+        org_schema = {"reboot": {"title": "Organization reboot"}}
+        default_schema = {"reboot": {"title": "Default reboot"}}
+        with patch.dict(
+            commands.ORGANIZATION_COMMAND_SCHEMA,
+            {str(organization_id): org_schema, "__all__": default_schema},
+            clear=True,
+        ):
+            with self.subTest("Test UUID organization_id matches the string key"):
+                self.assertEqual(
+                    AbstractCommand.get_org_schema(organization_id=organization_id),
+                    org_schema,
+                )
+
+            with self.subTest("Test string organization_id matches the string key"):
+                self.assertEqual(
+                    AbstractCommand.get_org_schema(
+                        organization_id=str(organization_id)
+                    ),
+                    org_schema,
+                )
+
+            with self.subTest("Test unknown organization falls back to __all__"):
+                self.assertEqual(
+                    AbstractCommand.get_org_schema(organization_id=str(uuid4())),
+                    default_schema,
+                )
