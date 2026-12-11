@@ -117,6 +117,11 @@ class BatchCommandExecutionForm(forms.ModelForm):
             for field_name in ("organization", "group", "location"):
                 self.fields[field_name].disabled = True
             self.fields["organization"].initial = self._selected_organization_id()
+        self.fields["organization"].queryset = Organization.active.all()
+        for field_name in ("group", "location"):
+            self.fields[field_name].queryset = self.fields[field_name].queryset.filter(
+                organization__is_active=True
+            )
         if request is None or request.user.is_superuser:
             # Only regular users need choices restricted to their managed
             # organizations. A form without a request has no user to check.

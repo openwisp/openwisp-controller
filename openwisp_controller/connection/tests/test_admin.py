@@ -573,6 +573,22 @@ class TestBatchCommandAdmin(BatchCommandMixin, TestCase):
             self.assertIn(location2, form.fields["location"].queryset)
             self.assertIn(org2, form.fields["organization"].queryset)
 
+        with self.subTest("disabled organizations are not offered"):
+            self._login()
+            disabled_org = self._create_org(
+                name="disabled-org", slug="disabled-org", is_active=False
+            )
+            disabled_group = DeviceGroup.objects.create(
+                name="disabled-group", organization=disabled_org
+            )
+            disabled_location = Location.objects.create(
+                name="disabled-location", type="indoor", organization=disabled_org
+            )
+            form = self.client.get(self.execute_url).context["form"]
+            self.assertNotIn(disabled_org, form.fields["organization"].queryset)
+            self.assertNotIn(disabled_group, form.fields["group"].queryset)
+            self.assertNotIn(disabled_location, form.fields["location"].queryset)
+
     def test_wizard_schema_view(self):
         org = self._get_org()
         url = reverse(f"admin:{self.app_label}_batchcommand_schema")
