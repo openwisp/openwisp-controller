@@ -44,6 +44,8 @@ class SubnetFilter(SimpleInputFilter):
                 "config__subnetdivisionindex__subnet__master_subnet__subnet"
             )
             try:
+                if "%" in value:
+                    raise ValidationError(_("Invalid subnet."))
                 return queryset.filter(
                     Q(**{master_subnet_key: value})
                     | Q(config__subnetdivisionindex__subnet__subnet=value)

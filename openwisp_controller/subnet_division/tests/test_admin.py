@@ -254,6 +254,16 @@ class TestDeviceAdmin(
             followup_response = self.client.get(device_changelist)
             self.assertNotContains(followup_response, '<li class="error">')
 
+        for zone_subnet in ("fe80::1%25eth0", "fe80::%25eth0/64"):
+            with self.subTest(f"IPv6 zone ID rejected: {zone_subnet}"):
+                response = self.client.get(f"{device_changelist}?subnet={zone_subnet}")
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(
+                    response, '<li class="error">Invalid subnet.</li>', count=1
+                )
+                self.assertContains(response, self.config.device.name)
+                self.assertContains(response, device2.name)
+
         with self.subTest("Empty subnet filter value does not error"):
             response = self.client.get(f"{device_changelist}?subnet=")
             self.assertEqual(response.status_code, 200)
