@@ -229,6 +229,58 @@ class TestDeviceAdmin(
         )
         self.assertNotContains(response, device2.name)
 
+    def test_subnet_filter_invalid_input(self):
+        device_changelist = reverse(f"admin:{self.config_label}_device_changelist")
+        device2 = self._create_device(name="device-2", mac_address="00:11:22:33:44:56")
+        with self.subTest("Invalid subnet shows error without crashing"):
+            response = self.client.get(f"{device_changelist}?subnet=not-a-subnet")
+            self.assertEqual(response.status_code, 200)
+            self.assertContains(
+                response, '<li class="error">Invalid subnet.</li>', count=1
+            )
+            self.assertContains(response, self.config.device.name)
+            self.assertContains(response, device2.name)
+
+        with self.subTest("Invalid subnet with facets emits error once per request"):
+            response = self.client.get(
+                f"{device_changelist}?subnet=not-a-subnet&_facets=1"
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertContains(
+                response, '<li class="error">Invalid subnet.</li>', count=1
+            )
+            self.assertContains(response, self.config.device.name)
+            self.assertContains(response, device2.name)
+            followup_response = self.client.get(device_changelist)
+            self.assertNotContains(followup_response, '<li class="error">')
+
+        for zone_subnet in ("fe80::1%25eth0", "fe80::%25eth0/64"):
+            with self.subTest(f"IPv6 zone ID rejected: {zone_subnet}"):
+                response = self.client.get(f"{device_changelist}?subnet={zone_subnet}")
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(
+                    response, '<li class="error">Invalid subnet.</li>', count=1
+                )
+                self.assertContains(response, self.config.device.name)
+                self.assertContains(response, device2.name)
+
+        with self.subTest("Empty subnet filter value does not error"):
+            response = self.client.get(f"{device_changelist}?subnet=")
+            self.assertEqual(response.status_code, 200)
+            self.assertNotContains(response, '<li class="error">')
+            self.assertContains(response, self.config.device.name)
+            self.assertContains(response, device2.name)
+
+        with self.subTest("Valid subnet with surrounding whitespace works"):
+            subnet = self.config.subnetdivisionindex_set.first().subnet
+            response = self.client.get(
+                f"{device_changelist}?subnet=%20{subnet.subnet}%20"
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertNotContains(response, '<li class="error">')
+            self.assertContains(response, self.config.device.name)
+            self.assertNotContains(response, device2.name)
+
     def test_subnet_filter_multitenancy(self):
         # Create subnet and device for another organization
         org2 = self._create_org(name="org2")
