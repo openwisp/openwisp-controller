@@ -24,6 +24,8 @@ li.commands:not(.recent) {
   font-family: monospace;
   line-height: 1.5em;
   white-space: pre;
+  max-width: 100%;
+  overflow-x: auto;
 }
 #command_set-2-group .form-row.field-batch_command:not(:has(a)) {
   display: none;
