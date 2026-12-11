@@ -120,6 +120,9 @@ Run tests with (make sure you have the :ref:`selenium dependencies
 
     ./runtests
 
+To run a focused Django test, pass its dotted module, class, or method
+path. Run sample app tests separately because they use different models.
+
 Browser tests run serially under ASGI and are tagged ``selenium_tests``.
 Keep Redis running: tests which broadcast updates from the test process to
 the ASGI server need a channel layer shared between processes. To run only
