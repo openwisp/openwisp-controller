@@ -114,10 +114,19 @@ class GeoConfig(LociConfig):
             },
         )
         if not created and not device_location.location_id:
-            device_location.location = group_location.location
-            device_location.floorplan = group_location.floorplan
-            device_location.indoor = group_location.indoor
-            device_location.save(update_fields=["location", "floorplan", "indoor"])
+            with transaction.atomic():
+                locked_location = (
+                    self.device_location_model.objects.select_for_update()
+                    .filter(pk=device_location.pk)
+                    .first()
+                )
+                if locked_location and not locked_location.location_id:
+                    locked_location.location = group_location.location
+                    locked_location.floorplan = group_location.floorplan
+                    locked_location.indoor = group_location.indoor
+                    locked_location.save(
+                        update_fields=["location", "floorplan", "indoor"]
+                    )
 
     def register_dashboard_charts(self):
         register_dashboard_chart(
