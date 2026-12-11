@@ -98,6 +98,24 @@ class TestModels(TestGeoMixin, BaseTestModels, TestCase):
         dl = DeviceLocation.objects.get(content_object=device)
         self.assertEqual(dl.location, manual_loc)
 
+    def test_device_group_location_populates_null_device_location(self):
+        org = self._create_organization()
+        group_loc = self._create_location(name="group-loc", organization=org)
+        group = DeviceGroup.objects.create(name="group-with-loc", organization=org)
+        DeviceGroupLocation.objects.create(content_object=group, location=group_loc)
+        device = Device.objects.create(
+            name="device-null-loc",
+            mac_address="00:11:22:33:44:05",
+            hardware_id="5555",
+            organization=org,
+        )
+        DeviceLocation.objects.create(content_object=device, location=None)
+
+        device.group = group
+        device.save()
+        dl = DeviceLocation.objects.get(content_object=device)
+        self.assertEqual(dl.location, group_loc)
+
     def test_device_group_without_location_does_not_create_device_location(self):
         org = self._create_organization()
         group = DeviceGroup.objects.create(name="group-no-loc", organization=org)

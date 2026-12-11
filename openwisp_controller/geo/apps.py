@@ -105,7 +105,10 @@ class GeoConfig(LociConfig):
         ).first()
         if not group_location or not group_location.location_id:
             return
-        self.device_location_model.objects.get_or_create(
+        (
+            device_location,
+            created,
+        ) = self.device_location_model.objects.get_or_create(
             content_object=instance,
             defaults={
                 "location": group_location.location,
@@ -113,6 +116,11 @@ class GeoConfig(LociConfig):
                 "indoor": group_location.indoor,
             },
         )
+        if not created and not device_location.location_id:
+            device_location.location = group_location.location
+            device_location.floorplan = group_location.floorplan
+            device_location.indoor = group_location.indoor
+            device_location.save(update_fields=["location", "floorplan", "indoor"])
 
     def register_dashboard_charts(self):
         register_dashboard_chart(
