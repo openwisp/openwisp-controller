@@ -288,6 +288,8 @@ def filter_ipam_queryset(
 ):
     """Scope an IPAM queryset by organization and filter by UUID or parsed value."""
     cleaned = (value or "").strip()
+    if "%" in cleaned:
+        raise ValueError("IPv6 zone IDs are not supported")
     scoped_qs = scope_ipam_queryset(queryset, request=request, org_field=org_field)
     try:
         obj_uuid = UUID(cleaned)

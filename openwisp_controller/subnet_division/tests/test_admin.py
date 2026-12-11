@@ -592,6 +592,15 @@ class TestDeviceAdmin(
             self.assertNotContains(response, self.config.device.name)
             self.assertNotContains(response, vpn_device.name)
 
+        with self.subTest("IPv6 zone ID subnet displays error and returns empty"):
+            for param in ("fe80::1%25eth0", "fe80::%25eth0/64", "fe80::1%25eth0/64"):
+                response = self.client.get(f"{device_changelist}?subnet={param}")
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(response, "Invalid subnet.")
+                self.assertNotContains(response, self.config.device.name)
+                self.assertNotContains(response, device2.name)
+                self.assertNotContains(response, vpn_device.name)
+
     def test_ip_address_filter(self):
         org = self._get_org()
         device_changelist = reverse(f"admin:{self.config_label}_device_changelist")
@@ -643,6 +652,14 @@ class TestDeviceAdmin(
             self.assertEqual(response.status_code, 200)
             self.assertContains(response, "Invalid IP address.")
             self.assertNotContains(response, self.config.device.name)
+            self.assertNotContains(response, vpn_device.name)
+
+        with self.subTest("IPv6 zone ID IP returns empty queryset cleanly"):
+            response = self.client.get(f"{device_changelist}?ip_address=fe80::1%25eth0")
+            self.assertEqual(response.status_code, 200)
+            self.assertContains(response, "Invalid IP address.")
+            self.assertNotContains(response, self.config.device.name)
+            self.assertNotContains(response, device2.name)
             self.assertNotContains(response, vpn_device.name)
 
     def test_ip_address_filter_multitenancy(self):
