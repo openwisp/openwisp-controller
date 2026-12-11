@@ -165,7 +165,18 @@ class TestAdminInline(
         self.assertEqual(dl.location, group_loc)
 
     def test_device_group_location_admin_inline_administrator(self):
-        admin = self._create_administrator([self.organization])
+        Group = load_model("openwisp_users", "Group")
+        OrganizationUser = load_model("openwisp_users", "OrganizationUser")
+        admin = self.user_model.objects.create_user(
+            username="org-admin",
+            password="password",
+            email="org-admin@example.com",
+            is_staff=True,
+        )
+        admin.groups.add(Group.objects.get(name="Administrator"))
+        OrganizationUser.objects.create(
+            user=admin, organization=self.organization, is_admin=True
+        )
         self.client.force_login(admin)
         add_url = reverse(f"admin:{DeviceGroup._meta.app_label}_devicegroup_add")
         res = self.client.get(add_url)
