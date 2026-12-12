@@ -6,11 +6,11 @@ import django.db.models.deletion
 import django.utils.timezone
 import model_utils.fields
 from django.db import migrations, models
+
+import openwisp_users.mixins
 from openwisp_controller.geo.migrations import (
     assign_device_group_location_permissions_to_groups,
 )
-
-import openwisp_users.mixins
 
 
 class Migration(migrations.Migration):
