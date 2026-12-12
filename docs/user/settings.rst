@@ -856,3 +856,47 @@ Allows enabling the optional :doc:`Estimated Location feature
 .. image:: https://raw.githubusercontent.com/openwisp/openwisp-controller/docs/docs/1.3/estimated-locations/admin-setting.png
     :target: https://raw.githubusercontent.com/openwisp/openwisp-controller/docs/docs/1.3/estimated-locations/admin-setting.png
     :alt: Estimated Location setting
+
+.. _openwisp_controller_vpn_server_cert_extensions:
+
+``OPENWISP_CONTROLLER_VPN_SERVER_CERT_EXTENSIONS``
+--------------------------------------------------
+
+============ =========
+**type**:    ``list``
+**default**: see below
+============ =========
+
+.. code-block:: python
+
+    OPENWISP_CONTROLLER_VPN_SERVER_CERT_EXTENSIONS = [
+        {"name": "nsCertType", "value": "server", "critical": False},
+        {"name": "extendedKeyUsage", "value": "serverAuth", "critical": False},
+    ]
+
+Specifies the X.509 extensions applied to VPN server certificates that are
+automatically generated when a VPN is created without an existing
+certificate. Setting this to ``[]`` disables automatic extensions on
+generated VPN server certificates.
+
+.. _openwisp_controller_vpn_client_cert_extensions:
+
+``OPENWISP_CONTROLLER_VPN_CLIENT_CERT_EXTENSIONS``
+--------------------------------------------------
+
+============ =========
+**type**:    ``list``
+**default**: see below
+============ =========
+
+.. code-block:: python
+
+    OPENWISP_CONTROLLER_VPN_CLIENT_CERT_EXTENSIONS = [
+        {"name": "nsCertType", "value": "client", "critical": False},
+        {"name": "extendedKeyUsage", "value": "clientAuth", "critical": False},
+    ]
+
+Specifies the X.509 extensions applied to VPN client certificates that are
+automatically generated when a VPN template with ``auto_cert`` enabled is
+assigned to a device configuration. Setting this to ``[]`` disables
+automatic extensions on generated VPN client certificates.
