@@ -21,10 +21,12 @@ from ..config.admin import (
     ConfigSettingsInline,
     DeactivatedDeviceReadOnlyMixin,
     DeviceAdminExportable,
+    DeviceGroupAdmin,
 )
 from .estimated_location.service import EstimatedLocationService
 from .exportable import GeoDeviceResource
 
+DeviceGroupLocation = load_model("geo", "DeviceGroupLocation")
 DeviceLocation = load_model("geo", "DeviceLocation")
 FloorPlan = load_model("geo", "FloorPlan")
 Location = load_model("geo", "Location")
@@ -50,10 +52,7 @@ class FloorPlanAdmin(MultitenantAdminMixin, AbstractFloorPlanAdmin):
 FloorPlanAdmin.list_display.insert(1, "organization")
 
 
-class ObjectLocationForm(AbstractObjectLocationForm):
-    class Meta(AbstractObjectLocationForm.Meta):
-        model = DeviceLocation
-
+class _BaseOrgObjectLocationForm(AbstractObjectLocationForm):
     def _get_location_instance(self):
         location = super()._get_location_instance()
         location.organization_id = self.data.get("organization")
@@ -63,6 +62,27 @@ class ObjectLocationForm(AbstractObjectLocationForm):
         floorplan = super()._get_floorplan_instance()
         floorplan.organization_id = self.data.get("organization")
         return floorplan
+
+
+class ObjectLocationForm(_BaseOrgObjectLocationForm):
+    class Meta(AbstractObjectLocationForm.Meta):
+        model = DeviceLocation
+
+    def save(self, commit=True):
+        if self.instance._state.adding and self.instance.content_object_id:
+            existing = DeviceLocation.objects.filter(
+                content_object_id=self.instance.content_object_id
+            ).first()
+            if existing:
+                data = self.cleaned_data
+                has_manual_location = bool(
+                    data.get("location") or data.get("name") or data.get("geometry")
+                )
+                if not has_manual_location:
+                    return existing
+                self.instance.pk = existing.pk
+                self.instance._state.adding = False
+        return super().save(commit=commit)
 
     def _get_initial_location(self):
         """
@@ -237,6 +257,18 @@ class GeoSettingsInline(admin.StackedInline):
         return fields
 
 
+class DeviceGroupObjectLocationForm(_BaseOrgObjectLocationForm):
+    class Meta(AbstractObjectLocationForm.Meta):
+        model = DeviceGroupLocation
+
+
+class DeviceGroupLocationInline(ObjectLocationMixin, admin.StackedInline):
+    model = DeviceGroupLocation
+    form = DeviceGroupObjectLocationForm
+    verbose_name = _("Map")
+    verbose_name_plural = verbose_name
+
+
 OrganizationAdmin.inlines.insert(
     max(0, OrganizationAdmin.inlines.index(ConfigSettingsInline) + 1),
     GeoSettingsInline,
@@ -247,3 +279,4 @@ DeviceAdminExportable.list_filter.append(DeviceLocationFilter)
 DeviceAdminExportable.resource_class = GeoDeviceResource
 reversion.register(model=DeviceLocation, follow=["device", "location"])
 DeviceAdminExportable.add_reversion_following(follow=["devicelocation"])
+DeviceGroupAdmin.inlines = [*DeviceGroupAdmin.inlines, DeviceGroupLocationInline]

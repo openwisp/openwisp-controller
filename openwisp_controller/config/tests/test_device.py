@@ -609,8 +609,9 @@ class TestTransactionDevice(
             # invalidation (the one this test guards) and the unrelated
             # template-propagation task (devicegroup_templates_change_handler).
             # Both run for real here because TransactionTestCase commits
-            # instead of rolling back, so their combined queries are counted.
-            with self.assertNumQueries(6):
+            # instead of rolling back, so their combined queries are counted
+            # (plus 1 query from geo's device_group_changed listener).
+            with self.assertNumQueries(7):
                 device._check_changed_fields()
 
     def test_changing_org_variable_invalidates_cache(self):
