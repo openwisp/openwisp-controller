@@ -100,6 +100,10 @@ class GeoConfig(LociConfig):
     def assign_device_group_location(self, sender, instance, group_id, **kwargs):
         if not group_id:
             return
+        if not self.device_model.objects.filter(
+            pk=instance.pk, group_id=group_id
+        ).exists():
+            return
         group_location = self.device_group_location_model.objects.filter(
             content_object_id=group_id
         ).first()

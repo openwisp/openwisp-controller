@@ -150,6 +150,23 @@ class TestModels(TestGeoMixin, BaseTestModels, TestCase):
         dl = DeviceLocation.objects.get(content_object=device)
         self.assertEqual(dl.location, manual_loc)
 
+    def test_device_group_location_not_assigned_when_group_not_persisted(self):
+        org = self._create_organization()
+        group_loc = self._create_location(name="group-loc", organization=org)
+        group = DeviceGroup.objects.create(name="group-with-loc", organization=org)
+        DeviceGroupLocation.objects.create(content_object=group, location=group_loc)
+        device = Device.objects.create(
+            name="device-unpersisted-group",
+            mac_address="00:11:22:33:44:07",
+            hardware_id="7777",
+            organization=org,
+        )
+
+        device.group = group
+        device.name = "device-unpersisted-group-renamed"
+        device.save(update_fields=["name"])
+        self.assertFalse(DeviceLocation.objects.filter(content_object=device).exists())
+
     def test_device_group_without_location_does_not_create_device_location(self):
         org = self._create_organization()
         group = DeviceGroup.objects.create(name="group-no-loc", organization=org)
