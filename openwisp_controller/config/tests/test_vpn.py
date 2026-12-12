@@ -114,9 +114,126 @@ class TestVpn(BaseTestVpn, TestCase):
         vpn = self._create_vpn()
         self.assertIsNotNone(vpn.cert)
         server_extensions = [
-            {"name": "nsCertType", "value": "server", "critical": False}
+            {"name": "nsCertType", "value": "server", "critical": False},
+            {"name": "extendedKeyUsage", "value": "serverAuth", "critical": False},
         ]
         self.assertEqual(vpn.cert.extensions, server_extensions)
+
+    def test_automatic_client_cert_creation(self):
+        org = self._get_org()
+        vpn = self._create_vpn()
+        t = self._create_template(name="vpn-test", type="vpn", vpn=vpn, auto_cert=True)
+        c = self._create_config(organization=org)
+        c.templates.add(t)
+        vpnclient = c.vpnclient_set.first()
+        client_extensions = [
+            {"name": "nsCertType", "value": "client", "critical": False},
+            {"name": "extendedKeyUsage", "value": "clientAuth", "critical": False},
+        ]
+        self.assertEqual(vpnclient.cert.extensions, client_extensions)
+
+    def test_custom_vpn_cert_extensions_settings(self):
+        custom_server_ext = [
+            {"name": "extendedKeyUsage", "value": "serverAuth", "critical": True}
+        ]
+        custom_client_ext = [
+            {"name": "extendedKeyUsage", "value": "clientAuth", "critical": True}
+        ]
+        with (
+            mock.patch.object(
+                app_settings, "VPN_SERVER_CERT_EXTENSIONS", custom_server_ext
+            ),
+            mock.patch.object(
+                app_settings, "VPN_CLIENT_CERT_EXTENSIONS", custom_client_ext
+            ),
+        ):
+            org = self._get_org()
+            vpn = self._create_vpn()
+            self.assertEqual(vpn.cert.extensions, custom_server_ext)
+            t = self._create_template(
+                name="vpn-custom-ext", type="vpn", vpn=vpn, auto_cert=True
+            )
+            c = self._create_config(organization=org)
+            c.templates.add(t)
+            vpnclient = c.vpnclient_set.first()
+            self.assertEqual(vpnclient.cert.extensions, custom_client_ext)
+
+        with self.subTest("empty extension override remains empty"):
+            with (
+                mock.patch.object(app_settings, "VPN_SERVER_CERT_EXTENSIONS", []),
+                mock.patch.object(app_settings, "VPN_CLIENT_CERT_EXTENSIONS", []),
+            ):
+                org = self._get_org()
+                vpn = self._create_vpn(name="vpn-empty-ext")
+                self.assertEqual(vpn.cert.extensions, [])
+                t = self._create_template(
+                    name="vpn-empty-ext-tpl", type="vpn", vpn=vpn, auto_cert=True
+                )
+                c = self._create_config(
+                    device=self._create_device(
+                        name="device-empty-ext",
+                        mac_address="00:11:22:33:44:91",
+                        organization=org,
+                    )
+                )
+                c.templates.add(t)
+                self.assertEqual(c.vpnclient_set.first().cert.extensions, [])
+
+        with self.subTest("multiple EKU purposes retained"):
+            dual_eku = [
+                {
+                    "name": "extendedKeyUsage",
+                    "value": "serverAuth, clientAuth",
+                    "critical": False,
+                }
+            ]
+            with (
+                mock.patch.object(app_settings, "VPN_SERVER_CERT_EXTENSIONS", dual_eku),
+                mock.patch.object(app_settings, "VPN_CLIENT_CERT_EXTENSIONS", dual_eku),
+            ):
+                org = self._get_org()
+                vpn = self._create_vpn(name="vpn-dual-eku")
+                self.assertEqual(vpn.cert.extensions, dual_eku)
+                t = self._create_template(
+                    name="vpn-dual-eku-tpl", type="vpn", vpn=vpn, auto_cert=True
+                )
+                c = self._create_config(
+                    device=self._create_device(
+                        name="device-dual-eku",
+                        mac_address="00:11:22:33:44:92",
+                        organization=org,
+                    )
+                )
+                c.templates.add(t)
+                self.assertEqual(c.vpnclient_set.first().cert.extensions, dual_eku)
+
+        with self.subTest("invalid EKU value raises ValidationError"):
+            invalid_eku = [
+                {
+                    "name": "extendedKeyUsage",
+                    "value": "invalidEku",
+                    "critical": False,
+                }
+            ]
+            org = self._get_org()
+            vpn = self._create_vpn(name="vpn-invalid-eku")
+            t = self._create_template(
+                name="vpn-invalid-eku-tpl", type="vpn", vpn=vpn, auto_cert=True
+            )
+            c = self._create_config(
+                device=self._create_device(
+                    name="device-invalid-eku",
+                    mac_address="00:11:22:33:44:93",
+                    organization=org,
+                )
+            )
+            cert_count_before = Cert.objects.count()
+            with mock.patch.object(
+                app_settings, "VPN_CLIENT_CERT_EXTENSIONS", invalid_eku
+            ):
+                with self.assertRaises(ValidationError):
+                    c.templates.add(t)
+            self.assertEqual(Cert.objects.count(), cert_count_before)
 
     def test_vpn_client_unique_together(self):
         org = self._get_org()

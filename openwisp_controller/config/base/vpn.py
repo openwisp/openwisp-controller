@@ -502,9 +502,7 @@ class AbstractVpn(
         Automatically generates server x509 certificate
         """
         common_name = slugify(self.name)
-        server_extensions = [
-            {"name": "nsCertType", "value": "server", "critical": False}
-        ]
+        server_extensions = deepcopy(app_settings.VPN_SERVER_CERT_EXTENSIONS)
         cert_model = self.__class__.cert.field.related_model
         cert = cert_model(
             name=self.name,
@@ -1046,9 +1044,7 @@ class AbstractVpnClient(models.Model):
         """
         Automatically creates and assigns a client x509 certificate
         """
-        server_extensions = [
-            {"name": "nsCertType", "value": "client", "critical": False}
-        ]
+        client_extensions = deepcopy(app_settings.VPN_CLIENT_CERT_EXTENSIONS)
         ca = self.vpn.ca
         cert_model = self.__class__.cert.field.related_model
         cert = cert_model(
@@ -1062,7 +1058,7 @@ class AbstractVpnClient(models.Model):
             organization_name=ca.organization_name,
             email=ca.email,
             common_name=common_name,
-            extensions=server_extensions,
+            extensions=client_extensions,
         )
         cert = self._auto_create_cert_extra(cert)
         cert.full_clean()
