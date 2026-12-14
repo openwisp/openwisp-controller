@@ -4,6 +4,7 @@ import json
 import logging
 import subprocess
 from copy import deepcopy
+from functools import partial
 from subprocess import CalledProcessError, TimeoutExpired
 
 import shortuuid
@@ -484,18 +485,31 @@ class AbstractVpn(
                 instance._update_zt_server(kwargs.get("config"))
         if instance._is_backend_type("wireguard"):
             if instance.webhook_endpoint and instance.auth_token:
-                transaction.on_commit(
-                    lambda: trigger_vpn_server_endpoint.delay(
-                        endpoint=instance.webhook_endpoint,
-                        auth_token=instance.auth_token,
-                        vpn_id=instance.pk,
-                    )
-                )
+                instance._trigger_webhook()
             else:
                 logger.info(
                     f"Cannot update configuration of {instance.name} VPN server, "
                     "webhook endpoint and authentication token are empty."
                 )
+
+    def _trigger_webhook(self):
+        """Queues the webhook update after commit, once per transaction."""
+        callback = partial(
+            trigger_vpn_server_endpoint.delay,
+            endpoint=self.webhook_endpoint,
+            auth_token=self.auth_token,
+            vpn_id=self.pk,
+        )
+        # Bulk operations change many peers in one transaction and the task
+        # reads the peers after commit, so one request covers all of them.
+        for _sids, func, _robust in transaction.get_connection().run_on_commit:
+            if (
+                isinstance(func, partial)
+                and func.func == callback.func
+                and func.keywords == callback.keywords
+            ):
+                return
+        transaction.on_commit(callback)
 
     def _auto_create_cert(self):
         """
