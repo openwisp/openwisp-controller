@@ -4,6 +4,7 @@ from datetime import timedelta
 from unittest import mock
 from uuid import uuid4
 
+from django.contrib.contenttypes.models import ContentType
 from django.contrib.gis.geos import GEOSGeometry, Point
 from django.core.cache import cache
 from django.core.exceptions import ImproperlyConfigured, ValidationError
@@ -736,10 +737,13 @@ class TestEstimatedLocationTransaction(
             old_location = device2.devicelocation.location
             device2.last_ip = "172.217.22.10"
             device2.save()
-            # 3 queries related to notifications cleanup,
+            # Warm the notification cleanup lookup so query counts do not depend
+            # on whether earlier tests cached the location's content type.
+            ContentType.objects.get_for_model(Location)
+            # 2 queries related to notifications cleanup,
             # 1 to set BatchCommand.location to NULL when the location is deleted
             device2.refresh_from_db()
-            with self.assertNumQueries(17):
+            with self.assertNumQueries(16):
                 manage_estimated_locations(device2.pk, device2.last_ip)
             mock_info.assert_called_once_with(
                 f"Estimated location saved successfully for {device2.pk}"

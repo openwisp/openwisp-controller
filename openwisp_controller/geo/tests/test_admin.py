@@ -174,16 +174,44 @@ class TestAdmin(TestAdminMixin, TestGeoMixin, BaseTestAdmin, TestCase):
             add_url, disabled_org, organization=active_org
         )
 
-    def test_floorplan_disabled_org_admin_org_field_excludes_disabled(self):
-        self._create_admin()
+    def test_floorplan_disabled_org_admin_location_field_excludes_disabled(self):
+        self.client.force_login(self._create_admin())
         active_org = self._get_org()
-        disabled_org = self._create_organization(
-            name="fl-disabled-org", is_active=False
+        active_location = self._create_location(
+            name="active-location", type="indoor", organization=active_org
         )
+        unmanaged_org = self._create_organization(name="unmanaged-org")
+        unmanaged_location = self._create_location(
+            name="unmanaged-location", type="indoor", organization=unmanaged_org
+        )
+        disabled_org = self._create_organization(name="fl-disabled-org")
+        self._create_location(
+            name="disabled-location", type="indoor", organization=disabled_org
+        )
+        disabled_org.is_active = False
+        disabled_org.save()
         add_url = reverse(f"admin:{self.app_label}_floorplan_add")
-        self._test_disabled_org_admin_org_field_excludes_disabled(
-            add_url, disabled_org, organization=active_org
-        )
+        with self.subTest(role="superuser"):
+            response = self.client.get(add_url)
+            self.assertEqual(response.status_code, 200)
+            form = response.context["adminform"].form
+            # Floor plans inherit their organization from the selected location.
+            self.assertNotIn("organization", form.fields)
+            self.assertCountEqual(
+                form.fields["location"].queryset,
+                [active_location, unmanaged_location],
+            )
+
+        with self.subTest(role="org_admin"):
+            administrator = self._create_administrator(
+                organizations=[active_org, disabled_org]
+            )
+            self.client.force_login(administrator)
+            response = self.client.get(add_url)
+            self.assertEqual(response.status_code, 200)
+            form = response.context["adminform"].form
+            self.assertNotIn("organization", form.fields)
+            self.assertEqual(list(form.fields["location"].queryset), [active_location])
 
     def test_admin_menu_groups(self):
         # Test menu group (openwisp-utils menu group) for Location , FloorPlan

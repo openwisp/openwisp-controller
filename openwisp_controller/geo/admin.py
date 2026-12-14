@@ -46,6 +46,7 @@ class FloorPlanInline(AbstractFloorPlanInline):
 class FloorPlanAdmin(MultitenantAdminMixin, AbstractFloorPlanAdmin):
     form = FloorPlanForm
     list_filter = [MultitenantOrgFilter, "created"]
+    multitenant_shared_relations = ("location",)
 
     def get_form(self, request, obj=None, **kwargs):
         """Build a read-only form when disabled orgs hide the location field.
