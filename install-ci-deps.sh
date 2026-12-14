@@ -20,4 +20,7 @@ fi
 python -m pip install -U pip wheel setuptools
 python -m pip install -U -r requirements-test.txt
 python -m pip install -U -e .
+# TODO: Remove this before merging
+python -m pip install --upgrade --force-reinstall --no-deps --no-cache-dir https://github.com/openwisp/openwisp-users/tarball/issues/522-disabled-org
+python -m pip install --upgrade --force-reinstall --no-deps --no-cache-dir https://github.com/openwisp/openwisp-ipam/tarball/fix-disabled-org-handling
 python -m pip install "${DJANGO_VERSION:?Set DJANGO_VERSION to a CI matrix value}"
