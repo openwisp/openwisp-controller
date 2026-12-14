@@ -1258,6 +1258,71 @@ class TestBatchCommandAdmin(BatchCommandMixin, TestCase):
                 " ".join(self._messages(response)),
             )
 
+    def test_device_action_skips_disabled_organization_devices(self):
+        org = self._get_org()
+        org2 = self._create_org(name="org2", slug="org2")
+        disabled_org = self._create_org(name="disabled-org", slug="disabled-org")
+        active_devices = [
+            self._create_device(
+                name=f"device{index}",
+                mac_address=f"00:11:22:33:44:0{index}",
+                organization=org,
+            )
+            for index in range(2)
+        ]
+        org2_device = self._create_device(
+            name="device-org2", mac_address="00:11:22:33:44:08", organization=org2
+        )
+        disabled_device = self._create_device(
+            name="device-disabled",
+            mac_address="00:11:22:33:44:09",
+            organization=disabled_org,
+        )
+        disabled_org.is_active = False
+        disabled_org.save()
+        self._login()
+        skipped_message = (
+            "1 selected device belongs to a disabled organization and was skipped."
+        )
+
+        with self.subTest("a mixed selection keeps the active devices"):
+            response = self._post_device_action(active_devices + [disabled_device])
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(
+                set(response.context["form"].device_ids),
+                {str(device.pk) for device in active_devices},
+            )
+            self.assertEqual(
+                self._messages(response),
+                [
+                    "The command will run on the 2 devices you selected. "
+                    + skipped_message
+                ],
+            )
+
+        with self.subTest("selecting every device stays system-wide"):
+            response = self._post_device_action(
+                active_devices + [org2_device, disabled_device], select_across=True
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(
+                self._messages(response),
+                ["The command will run on all devices. " + skipped_message],
+            )
+            self._start_wizard()
+            response = self.client.get(self._confirm_url())
+            self.assertEqual(
+                set(response.context["cl"].queryset), {*active_devices, org2_device}
+            )
+
+        with self.subTest("a selection of only disabled devices is refused"):
+            response = self._post_device_action([disabled_device])
+            self.assertRedirects(response, self.device_changelist_url)
+            self.assertEqual(
+                self._messages(response),
+                ["No devices match the specified criteria. " + skipped_message],
+            )
+
     def test_device_action_permissions_and_scope(self):
         org = self._get_org()
         org2 = self._create_org(name="org2", slug="org2")

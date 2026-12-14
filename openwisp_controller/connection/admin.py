@@ -666,20 +666,33 @@ class BatchCommandAdmin(MultitenantAdminMixin, ReadOnlyAdmin):
                 form = BatchCommandExecutionForm(request=request)
         return self._render_execute_page(request, form)
 
-    def _render_execute_page(self, request, form):
+    @staticmethod
+    def _with_skipped_message(message, skipped):
+        if not skipped:
+            return message
+        skipped_message = ngettext(
+            "%(count)d selected device belongs to a disabled"
+            " organization and was skipped.",
+            "%(count)d selected devices belong to disabled"
+            " organizations and were skipped.",
+            skipped,
+        ) % {"count": skipped}
+        return f"{message} {skipped_message}" if message else skipped_message
+
+    def _render_execute_page(self, request, form, skipped=0):
         device_count = len(form.device_ids)
+        message = None
         if device_count:
-            messages.warning(
-                request,
-                ngettext(
-                    "The command will run on the device you selected.",
-                    "The command will run on the %(count)d devices you selected.",
-                    device_count,
-                )
-                % {"count": device_count},
-            )
+            message = ngettext(
+                "The command will run on the device you selected.",
+                "The command will run on the %(count)d devices you selected.",
+                device_count,
+            ) % {"count": device_count}
         elif form.system_wide:
-            messages.warning(request, _("The command will run on all devices."))
+            message = _("The command will run on all devices.")
+        message = self._with_skipped_message(message, skipped)
+        if message:
+            messages.warning(request, message)
         context = {
             **self.admin_site.each_context(request),
             "title": _("Execute mass command"),
@@ -1306,6 +1319,7 @@ class BatchCommandAdmin(MultitenantAdminMixin, ReadOnlyAdmin):
         return super().change_view(request, object_id, extra_context=extra_context)
 
     @staticmethod
+    @MultitenantAdminMixin.allow_disabled_organizations
     @admin.action(description=_("Execute mass command"), permissions=["change"])
     def execute_mass_command_admin_action(modeladmin, request, queryset):
         """Second entry point of the mass command workflow: the devices are
@@ -1316,13 +1330,18 @@ class BatchCommandAdmin(MultitenantAdminMixin, ReadOnlyAdmin):
         """
         batch_admin = modeladmin.admin_site.get_model_admin(BatchCommand)
         batch_admin._check_add_permission(request)
+        skipped = queryset.filter(organization__is_active=False).count()
         eligible = Device.filter_operational(queryset)
         organization_count = (
             eligible.order_by().values("organization_id").distinct().count()
         )
         if not organization_count:
             modeladmin.message_user(
-                request, _("No devices match the specified criteria."), messages.ERROR
+                request,
+                batch_admin._with_skipped_message(
+                    _("No devices match the specified criteria."), skipped
+                ),
+                messages.ERROR,
             )
             return HttpResponseRedirect(request.get_full_path())
         if organization_count > 1:
@@ -1333,10 +1352,13 @@ class BatchCommandAdmin(MultitenantAdminMixin, ReadOnlyAdmin):
                 return batch_admin._render_execute_page(
                     request,
                     BatchCommandExecutionForm(request=request, system_wide=True),
+                    skipped=skipped,
                 )
             modeladmin.message_user(
                 request,
-                _("All devices must belong to the same organization."),
+                batch_admin._with_skipped_message(
+                    _("All devices must belong to the same organization."), skipped
+                ),
                 messages.ERROR,
             )
             return HttpResponseRedirect(request.get_full_path())
@@ -1344,7 +1366,7 @@ class BatchCommandAdmin(MultitenantAdminMixin, ReadOnlyAdmin):
             request=request,
             device_ids=[str(pk) for pk in eligible.values_list("pk", flat=True)],
         )
-        return batch_admin._render_execute_page(request, form)
+        return batch_admin._render_execute_page(request, form, skipped=skipped)
 
 
 admin.site.register(BatchCommand, BatchCommandAdmin)
