@@ -1939,6 +1939,26 @@ class TestZeroTierTransaction(
             )
             mock_requests.post.assert_not_called()
 
+        Vpn.objects.filter(pk=vpn.pk).update(organization=device.organization)
+        organization_qs.update(is_active=False)
+
+        with self.subTest("queued own-node setup completes for disabled VPN org"):
+            mock_requests.post.reset_mock()
+            trigger_zerotier_server_update_member.delay(vpn.pk)
+            mock_requests.post.assert_called_once()
+
+        with self.subTest("explicit own-node setup completes for disabled VPN org"):
+            mock_requests.post.reset_mock()
+            trigger_zerotier_server_update_member.delay(vpn.pk, node_id=vpn.node_id)
+            mock_requests.post.assert_called_once()
+
+        with self.subTest("disabled VPN org still cannot authorize a client"):
+            mock_requests.post.reset_mock()
+            trigger_zerotier_server_update_member.delay(
+                vpn.pk, ip=member_ip, node_id=member_id
+            )
+            mock_requests.post.assert_not_called()
+
     @mock.patch(_ZT_GENERATE_IDENTITY_SUBPROCESS)
     @mock.patch(_ZT_SERVICE_REQUESTS)
     def test_zerotier_vpn_client_identity_error(self, mock_requests, mock_subprocess):

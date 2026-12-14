@@ -5,6 +5,7 @@ from celery import shared_task
 from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
+from django.db import transaction
 from swapper import load_model
 
 from openwisp_utils.tasks import OpenwispCeleryTask
@@ -223,7 +224,7 @@ def invalidate_controller_views_cache(organization_id):
         GetVpnView.invalidate_get_vpn_cache(vpn)
 
 
-@shared_task(soft_time_limit=7200)
+@shared_task(soft_time_limit=7200, acks_late=True, reject_on_worker_lost=True)
 def deactivate_organization_devices(organization_id):
     """
     Deactivate all active devices of an organization.
@@ -237,15 +238,27 @@ def deactivate_organization_devices(organization_id):
             organization__is_active=False,
             _is_deactivated=False,
         )
-        .select_related("config", "organization")
         .order_by("created")
+        .values_list("pk", flat=True)
     )
-    for device in devices.iterator():
+    for device_id in devices.iterator():
         try:
-            device.deactivate()
+            # Reload under a per-device lock so overlapping runs cannot repeat
+            # deactivation or save device/configuration data fetched earlier.
+            with transaction.atomic():
+                device = (
+                    Device.objects.select_for_update(of=("self",))
+                    .select_related("config", "organization")
+                    .filter(pk=device_id)
+                    .first()
+                )
+                if device is not None and not device.is_deactivated():
+                    device.deactivate()
+        except SoftTimeLimitExceeded:
+            raise
         except Exception:
             logger.exception(
                 "Failed to deactivate device %s while disabling organization %s",
-                device.pk,
+                device_id,
                 organization_id,
             )

@@ -382,20 +382,16 @@ class AbstractDeviceConnection(ConnectorMixin, TimeStampedEditableModel):
         self.connector_instance = connector
 
     def connect(self):
+        # A policy refusal is not evidence that the connection stopped working.
+        # Deactivating devices still need a connection for their final config.
+        if not self.device.organization.is_active and not self.device.is_deactivated():
+            return False
         try:
             # Refuse fully deactivated devices (device deactivated and its config
             # already "deactivated"). A device that is only "deactivating" is let
             # through so the final cleared configuration can still be pushed.
             if self.device.is_fully_deactivated():
                 raise RuntimeError(_("Device is deactivated"))
-            # Refuse devices of a disabled organization, unless deactivation is
-            # already in progress (device.is_deactivated() True): that case must
-            # stay allowed so the final cleared configuration can still be pushed.
-            if (
-                not self.device.organization.is_active
-                and not self.device.is_deactivated()
-            ):
-                raise RuntimeError(_("Organization is disabled"))
             self.connector_instance.connect()
         except Exception as e:
             self.is_working = False
@@ -412,8 +408,7 @@ class AbstractDeviceConnection(ConnectorMixin, TimeStampedEditableModel):
         self.connector_instance.disconnect()
 
     def update_config(self):
-        self.connect()
-        if self.is_working:
+        if self.connect():
             try:
                 self.connector_instance.update_config()
             except Exception as e:
@@ -687,12 +682,14 @@ class AbstractCommand(TimeStampedEditableModel):
                 self.connection = DeviceConnection.get_working_connection(
                     device=self.device
                 )
+                connected = True
             except NoWorkingDeviceConnectionError as error:
                 self.connection = error.connection
+                connected = False
         else:
-            self.connection.connect()
+            connected = self.connection.connect()
         # if couldn't connect to device, stop here
-        if not self.connection.is_working:
+        if not connected:
             return None
         # custom commands, perform each one separately and save output incrementally
         if self.is_custom:
@@ -1126,12 +1123,9 @@ class AbstractBatchCommand(ValidateOrgMixin, TimeStampedEditableModel):
         Device = load_model("config", "Device")
         if devices is None:
             return Device.filter_operational(self.resolve_devices())
-        selected = Device.objects.filter(pk__in=[device.pk for device in devices])
-        # The selected objects may have changed since the caller loaded them.
-        eligible_ids = set(
-            Device.filter_operational(selected).values_list("pk", flat=True)
-        )
-        return [device for device in devices if device.pk in eligible_ids]
+        # Explicit API targets remain visible in skipped_devices if validation
+        # prevents command creation. Searches include operational devices only.
+        return list(devices)
 
     @classmethod
     def execute(cls, **kwargs):

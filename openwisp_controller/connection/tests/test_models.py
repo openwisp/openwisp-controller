@@ -2433,6 +2433,111 @@ HZAAAAgAhZz8ve4sK9Wbopq43Cu2kQDgX4NoA6W+FCmxCKf5AhYIzYQxIqyCazd7MrjCwS""",
         disabled_organization.save(update_fields=["is_active"])
         self.assertEqual(list(batch.resolve_devices()), [active_device])
 
+    def test_disabled_organization_refusal_preserves_connection_health(self):
+        connection = self._create_device_connection(is_working=True)
+        initial_attempt = connection.last_attempt
+        organization = connection.device.organization
+        organization.is_active = False
+        organization.save(update_fields=["is_active"])
+        with (
+            catch_signal(is_working_changed) as changed,
+            mock.patch.object(connection.connector_instance, "connect") as connect,
+            mock.patch.object(connection.connector_instance, "update_config") as push,
+        ):
+            self.assertEqual(connection.connect(), False)
+            connection.update_config()
+        connect.assert_not_called()
+        push.assert_not_called()
+        changed.assert_not_called()
+        connection.refresh_from_db()
+        self.assertEqual(connection.is_working, True)
+        self.assertEqual(connection.failure_reason, "")
+        self.assertEqual(connection.last_attempt, initial_attempt)
+
+    def test_command_respects_refused_connection_with_previous_success(self):
+        connection = self._create_device_connection(is_working=True)
+        command = Command(
+            device=connection.device, connection=connection, type="reboot"
+        )
+        with (
+            mock.patch.object(connection, "connect", return_value=False),
+            mock.patch.object(connection.connector_instance, "reboot") as reboot,
+        ):
+            self.assertEqual(command._exec_command(), None)
+        reboot.assert_not_called()
+
+    def test_command_respects_refused_candidate_connection(self):
+        connection = self._create_device_connection(is_working=True)
+        command = Command(device=connection.device, type="reboot")
+        with (
+            mock.patch.object(
+                DeviceConnection,
+                "get_working_connection",
+                side_effect=NoWorkingDeviceConnectionError(connection=connection),
+            ),
+            mock.patch.object(connection.connector_instance, "reboot") as reboot,
+        ):
+            self.assertEqual(command._exec_command(), None)
+        reboot.assert_not_called()
+
+    def test_disabled_organization_allows_final_configuration_push(self):
+        connection = self._create_device_connection()
+        device = connection.device
+        template = self._create_template(organization=device.organization)
+        device.config.templates.add(template)
+        device.deactivate()
+        self.assertEqual(device.config.status, "deactivating")
+        organization = device.organization
+        organization.is_active = False
+        organization.save(update_fields=["is_active"])
+        with mock.patch.object(connection.connector_instance, "connect") as connect:
+            self.assertEqual(connection.connect(), True)
+        connect.assert_called_once()
+
+    def test_batch_command_reports_explicit_deactivated_targets(self):
+        device = self._create_device()
+        self._create_config(device=device)
+        self._create_device_connection(device=device)
+        device.deactivate()
+        self.assertEqual(
+            list(BatchCommand.dry_run(devices=[device])["devices"]), [device]
+        )
+        batch = BatchCommand.execute(
+            organization=device.organization,
+            devices=[device],
+            type="custom",
+            input={"command": "echo test"},
+            label="explicit deactivated target",
+        )
+        with self.assertLogs(LOGGER_NAME, level="WARNING"):
+            batch.create_commands()
+        batch.refresh_from_db()
+        self.assertEqual(batch.status, "failed")
+        self.assertEqual(batch.batch_commands.count(), 0)
+        self.assertEqual(
+            batch.skipped_devices[str(device.pk)],
+            {"name": device.name, "error": "Device is deactivated"},
+        )
+
+    def test_batch_command_reports_deactivation_after_submission(self):
+        device = self._create_device()
+        self._create_config(device=device)
+        self._create_device_connection(device=device)
+        batch = BatchCommand.execute(
+            organization=device.organization,
+            type="custom",
+            input={"command": "echo test"},
+            label="deactivated before command creation",
+        )
+        device.deactivate()
+        with self.assertLogs(LOGGER_NAME, level="WARNING"):
+            batch.create_commands()
+        batch.refresh_from_db()
+        self.assertEqual(batch.batch_commands.count(), 0)
+        self.assertEqual(
+            batch.skipped_devices[str(device.pk)]["error"], "Device is deactivated"
+        )
+
 
 class TestModelsTransaction(BaseTestModels, TransactionTestCase):
     def _prepare_conf_object(self, organization=None):
@@ -2588,12 +2693,13 @@ class TestModelsTransaction(BaseTestModels, TransactionTestCase):
         )
         with self.subTest("Only one task is active for the device"):
             task_id = str(uuid4())
-            with mock.patch(
-                "celery.app.control.Inspect.active"
-            ) as mocked_active, mock.patch(
-                "celery.app.task.Context.id",
-                new_callable=mock.PropertyMock,
-                return_value=task_id,
+            with (
+                mock.patch("celery.app.control.Inspect.active") as mocked_active,
+                mock.patch(
+                    "celery.app.task.Context.id",
+                    new_callable=mock.PropertyMock,
+                    return_value=task_id,
+                ),
             ):
                 mocked_active.return_value = {
                     "task": [

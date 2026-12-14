@@ -473,10 +473,12 @@ class AbstractVpn(
         Returns whether a queued ZeroTier member update may still
         authorize the member, which can change after it was queued.
         """
-        if self.organization_id and not self.organization.is_active:
-            return False
+        # Complete queued controller setup so re-enabling the organization does
+        # not require repairing its VPN. Client authorization remains guarded.
         if not node_id or node_id == self.node_id:
             return True
+        if self.organization_id and not self.organization.is_active:
+            return False
         return self.vpnclient_set.filter(
             secret__startswith=node_id,
             config__device__organization__is_active=True,
