@@ -897,7 +897,8 @@ class TestBatchCommandAdmin(BatchCommandAdminMixin, StaticLiveServerTestCase):
                 self.find_element(
                     by=By.CSS_SELECTOR, value="ul.messagelist li.warning"
                 ).text,
-                "The command will run on all devices.",
+                "The command will run on all devices. "
+                "1 selected device belongs to a disabled organization and was skipped.",
             )
             self.assertEqual(
                 self.web_driver.find_elements(By.ID, "id_organization"), []
