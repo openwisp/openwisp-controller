@@ -254,9 +254,19 @@ class TestDeviceAdmin(
             followup_response = self.client.get(device_changelist)
             self.assertNotContains(followup_response, '<li class="error">')
 
-        for zone_subnet in ("fe80::1%25eth0", "fe80::%25eth0/64"):
-            with self.subTest(f"IPv6 zone ID rejected: {zone_subnet}"):
-                response = self.client.get(f"{device_changelist}?subnet={zone_subnet}")
+        # Python accepts IPv6 zone IDs containing "%", whereas PostgreSQL inet
+        # rejects them with DataError; SubnetFilter must reject "%" up front.
+        for percent_subnet in (
+            "fe80::1%25eth0",
+            "fe80::%25eth0/64",
+            "10.0.0.0%25/24",
+        ):
+            with self.subTest(
+                f"Percent character rejected before query: {percent_subnet}"
+            ):
+                response = self.client.get(
+                    f"{device_changelist}?subnet={percent_subnet}"
+                )
                 self.assertEqual(response.status_code, 200)
                 self.assertContains(
                     response, '<li class="error">Invalid subnet.</li>', count=1

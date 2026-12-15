@@ -44,6 +44,7 @@ class SubnetFilter(SimpleInputFilter):
                 "config__subnetdivisionindex__subnet__master_subnet__subnet"
             )
             try:
+                # Python accepts "%" (IPv6 zone IDs), PostgreSQL inet rejects it.
                 if "%" in value:
                     raise ValidationError(_("Invalid subnet."))
                 return queryset.filter(
