@@ -7,6 +7,7 @@ import requests
 from celery.exceptions import Retry, SoftTimeLimitExceeded
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.db.models.signals import post_save
 from django.db.utils import IntegrityError
 from django.test import TestCase, TransactionTestCase
@@ -231,7 +232,7 @@ class TestVpn(BaseTestVpn, TestCase):
             with mock.patch.object(
                 app_settings, "VPN_CLIENT_CERT_EXTENSIONS", invalid_eku
             ):
-                with self.assertRaises(ValidationError):
+                with self.assertRaises(ValidationError), transaction.atomic():
                     c.templates.add(t)
             self.assertEqual(Cert.objects.count(), cert_count_before)
 
