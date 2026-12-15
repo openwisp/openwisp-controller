@@ -97,23 +97,32 @@ class GeoConfig(LociConfig):
                 sender=sender, instance=instance, group_id=instance.group_id
             )
 
-    def assign_device_group_location(self, sender, instance, group_id, **kwargs):
+    def assign_device_group_location(
+        self, sender, instance, group_id, bulk_cache=None, **kwargs
+    ):
         if not group_id:
             return
         if not self.device_model.objects.filter(
             pk=instance.pk, group_id=group_id
         ).exists():
             return
-        group_location = self.device_group_location_model.objects.filter(
-            content_object_id=group_id
-        ).first()
+        # during bulk assignment the same group is looked up for each device,
+        # ``bulk_cache`` lets the caller share one lookup across the batch
+        if bulk_cache is not None and group_id in bulk_cache:
+            group_location = bulk_cache[group_id]
+        else:
+            group_location = self.device_group_location_model.objects.filter(
+                content_object_id=group_id
+            ).first()
+            if bulk_cache is not None:
+                bulk_cache[group_id] = group_location
         if not group_location or not group_location.location_id:
             return
         device_location, created = self.device_location_model.objects.get_or_create(
             content_object=instance,
             defaults={
-                "location": group_location.location,
-                "floorplan": group_location.floorplan,
+                "location_id": group_location.location_id,
+                "floorplan_id": group_location.floorplan_id,
                 "indoor": group_location.indoor,
             },
         )
@@ -125,11 +134,11 @@ class GeoConfig(LociConfig):
                     .first()
                 )
                 if locked_location and not locked_location.location_id:
-                    locked_location.location = group_location.location
-                    locked_location.floorplan = group_location.floorplan
+                    locked_location.location_id = group_location.location_id
+                    locked_location.floorplan_id = group_location.floorplan_id
                     locked_location.indoor = group_location.indoor
                     locked_location.save(
-                        update_fields=["location", "floorplan", "indoor"]
+                        update_fields=["location_id", "floorplan_id", "indoor"]
                     )
 
     def register_dashboard_charts(self):

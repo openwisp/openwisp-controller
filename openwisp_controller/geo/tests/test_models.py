@@ -81,6 +81,24 @@ class TestModels(TestGeoMixin, BaseTestModels, TestCase):
         self.assertEqual(dl2.location, loc)
         self.assertEqual(dl2.floorplan, floorplan)
 
+    def test_device_group_location_assigned_with_deferred_group_field(self):
+        org = self._create_organization()
+        loc = self._create_location(organization=org)
+        group = DeviceGroup.objects.create(name="group-with-loc", organization=org)
+        DeviceGroupLocation.objects.create(content_object=group, location=loc)
+        device = Device.objects.create(
+            name="deferred",
+            mac_address="00:11:22:33:44:09",
+            hardware_id="9999",
+            organization=org,
+        )
+        device = Device.objects.only("id").get(pk=device.pk)
+        device.group = group
+        device.save(update_fields=["group"])
+        self.assertEqual(
+            DeviceLocation.objects.get(content_object=device).location, loc
+        )
+
     def test_device_group_location_preserves_existing_device_location(self):
         org = self._create_organization()
         manual_loc = self._create_location(name="manual-loc", organization=org)
