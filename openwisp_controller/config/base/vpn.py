@@ -493,13 +493,8 @@ class AbstractVpn(
                 )
 
     def _trigger_webhook(self):
-        """Queues the webhook update after commit, once per transaction."""
-        callback = partial(
-            trigger_vpn_server_endpoint.delay,
-            endpoint=self.webhook_endpoint,
-            auth_token=self.auth_token,
-            vpn_id=self.pk,
-        )
+        """Queues the webhook update after commit, once per VPN and transaction."""
+        callback = partial(self._send_webhook, vpn_id=self.pk)
         # Bulk operations change many peers in one transaction and the task
         # reads the peers after commit, so one request covers all of them.
         for _sids, func, _robust in transaction.get_connection().run_on_commit:
@@ -510,6 +505,23 @@ class AbstractVpn(
             ):
                 return
         transaction.on_commit(callback)
+
+    @classmethod
+    def _send_webhook(cls, vpn_id):
+        # The settings may have changed since the callback was registered.
+        queryset = cls.objects.filter(pk=vpn_id)
+        vpn = queryset.values("webhook_endpoint", "auth_token").first()
+        if not vpn or not (vpn["webhook_endpoint"] and vpn["auth_token"]):
+            logger.info(
+                f"Cannot update configuration of VPN server {vpn_id}, "
+                "webhook endpoint and authentication token are empty."
+            )
+            return
+        trigger_vpn_server_endpoint.delay(
+            endpoint=vpn["webhook_endpoint"],
+            auth_token=vpn["auth_token"],
+            vpn_id=vpn_id,
+        )
 
     def _auto_create_cert(self):
         """

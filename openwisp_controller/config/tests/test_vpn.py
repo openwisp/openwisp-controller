@@ -1068,6 +1068,54 @@ class TestWireguardTransaction(BaseTestVpn, TestWireguardVpnMixin, TransactionTe
                 ],
             )
 
+    @mock.patch("openwisp_controller.config.tasks.requests.post")
+    def test_webhook_settings_changed_in_transaction(self, mocked_post):
+        """The webhook uses the settings found at commit, not at save time."""
+        mocked_post.return_value = self.mock_response
+        _, vpn, _ = self._create_wireguard_vpn_template(
+            vpn_options={
+                "webhook_endpoint": "https://example.com/trigger-update",
+                "auth_token": "openwisp",
+            }
+        )
+
+        with self.subTest("endpoint changed between two saves"):
+            mocked_post.reset_mock()
+            with transaction.atomic():
+                vpn.webhook_endpoint = "https://old.example.com/trigger-update"
+                vpn.save()
+                vpn.webhook_endpoint = "https://new.example.com/trigger-update"
+                vpn.save()
+            self.assertEqual(
+                [call.args[0] for call in mocked_post.call_args_list],
+                ["https://new.example.com/trigger-update"],
+            )
+
+        with self.subTest("endpoint cleared before commit"):
+            mocked_post.reset_mock()
+            with transaction.atomic():
+                vpn.webhook_endpoint = "https://new.example.com/trigger-update"
+                vpn.save()
+                vpn.webhook_endpoint = ""
+                vpn.save()
+            self.assertEqual(
+                mocked_post.call_count, 0, "expected no request for a cleared endpoint"
+            )
+
+        with self.subTest("token changed between two saves"):
+            vpn.webhook_endpoint = "https://example.com/trigger-update"
+            vpn.save()
+            mocked_post.reset_mock()
+            with transaction.atomic():
+                vpn.auth_token = "old-token"
+                vpn.save()
+                vpn.auth_token = "new-token"
+                vpn.save()
+            self.assertEqual(
+                [call.kwargs["params"] for call in mocked_post.call_args_list],
+                [{"key": "new-token"}],
+            )
+
 
 class TestVxlan(BaseTestVpn, TestVxlanWireguardVpnMixin, TestCase):
     def test_vxlan_config_creation(self):
