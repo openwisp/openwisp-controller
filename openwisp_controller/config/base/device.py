@@ -364,6 +364,7 @@ class AbstractDevice(OrgMixin, BaseModel):
 
             if self._has_config():
                 self.config.set_status_modified()
+            self._initial_name = self.name
 
     def _check_group_id_changed(self):
         if self._initial_group_id == models.DEFERRED:
@@ -373,6 +374,7 @@ class AbstractDevice(OrgMixin, BaseModel):
             self._send_device_group_changed_signal(
                 self, self.group_id, self._initial_group_id
             )
+            self._initial_group_id = self.group_id
 
     def _check_management_ip_changed(self):
         if self._initial_management_ip == models.DEFERRED:

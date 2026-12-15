@@ -454,6 +454,36 @@ class TestDevice(
                 group_id=device_group.id,
             )
 
+    def test_device_group_changed_emitted_on_consecutive_saves_deferred(self):
+        org = self._get_org()
+        device = self._create_device(name="test", organization=org)
+        device_group = self._create_device_group(organization=org)
+        device = Device.objects.only("id").get(pk=device.pk)
+
+        with self.subTest("first change"):
+            with catch_signal(device_group_changed) as handler:
+                device.group = device_group
+                device.save(update_fields=["group"])
+            handler.assert_called_once_with(
+                signal=device_group_changed,
+                sender=Device,
+                instance=device,
+                old_group_id=None,
+                group_id=device_group.id,
+            )
+
+        with self.subTest("second change on the same instance"):
+            with catch_signal(device_group_changed) as handler:
+                device.group = None
+                device.save(update_fields=["group"])
+            handler.assert_called_once_with(
+                signal=device_group_changed,
+                sender=Device,
+                instance=device,
+                old_group_id=device_group.id,
+                group_id=None,
+            )
+
     def test_device_group_changed_not_emitted_on_creation(self):
         org = self._get_org()
         device_group = self._create_device_group(organization=org)
