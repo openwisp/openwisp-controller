@@ -665,7 +665,9 @@ class TestGeoApi(
 
     def test_put_floorplan_detail(self):
         f1 = self._create_floorplan()
-        l1 = self._create_location(type="indoor")
+        organization = self._create_organization(name="org2")
+        l1 = self._create_location(type="indoor", organization=organization)
+        self.assertNotEqual(f1.organization_id, l1.organization_id)
         path = reverse("geo_api:detail_floorplan", args=[f1.pk])
         temporary_image = tempfile.NamedTemporaryFile(suffix=".jpg")
         image = Image.new("RGB", (100, 100))
@@ -680,6 +682,8 @@ class TestGeoApi(
         self.assertEqual(response.data["floor"], 12)
         self.assertEqual(response.data["location"], l1.pk)
         self.assertEqual(response.data["organization"], l1.organization_id)
+        f1.refresh_from_db()
+        self.assertEqual(f1.organization_id, l1.organization_id)
 
     def test_patch_floorplan_detail(self):
         f1 = self._create_floorplan()
