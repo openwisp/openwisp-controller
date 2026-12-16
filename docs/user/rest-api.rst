@@ -1159,6 +1159,9 @@ Create Template
 
     POST /api/v1/controller/template/
 
+Include ``organization`` in the request. A superuser creating a shared
+template must explicitly set it to ``null``.
+
 Get Template Detail
 ~~~~~~~~~~~~~~~~~~~
 
