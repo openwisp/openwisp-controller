@@ -385,6 +385,10 @@ class AbstractDeviceConnection(ConnectorMixin, TimeStampedEditableModel):
         self.connector_instance = connector
 
     def connect(self):
+        # A policy refusal is not evidence that the connection stopped working.
+        # Deactivating devices still need a connection for their final config.
+        if not self.device.organization.is_active and not self.device.is_deactivated():
+            return False
         try:
             # Refuse fully deactivated devices (device deactivated and its config
             # already "deactivated"). A device that is only "deactivating" is let
@@ -417,8 +421,7 @@ class AbstractDeviceConnection(ConnectorMixin, TimeStampedEditableModel):
         self.connector_instance.disconnect()
 
     def update_config(self):
-        self.connect()
-        if self.is_working:
+        if self.connect():
             try:
                 self.connector_instance.update_config()
             except Exception as e:
@@ -537,6 +540,10 @@ class AbstractCommand(TimeStampedEditableModel):
     def clean(self):
         if self._is_device_deactivated():
             raise ValidationError({"device": _("Device is deactivated.")})
+        if self.batch_command_id and not self.device.organization.is_active:
+            raise ValidationError(
+                {"device": _("This device belongs to a disabled organization.")}
+            )
         self._verify_command_type_allowed()
         self._verify_connection()
         try:
@@ -635,7 +642,10 @@ class AbstractCommand(TimeStampedEditableModel):
         # is still pending.
         if self._is_device_deactivated():
             self.status = "failed"
-            self._add_output("Device is deactivated.")
+            self._add_output(gettext("Device is deactivated."))
+        elif not self.device.organization.is_active:
+            self.status = "failed"
+            self._add_output(gettext("Organization is disabled."))
         elif (
             self.batch_command_id
             and self.batch_command.organization_id
@@ -685,12 +695,14 @@ class AbstractCommand(TimeStampedEditableModel):
                 self.connection = DeviceConnection.get_working_connection(
                     device=self.device
                 )
+                connected = True
             except NoWorkingDeviceConnectionError as error:
                 self.connection = error.connection
+                connected = False
         else:
-            self.connection.connect()
+            connected = self.connection.connect()
         # if couldn't connect to device, stop here
-        if not self.connection.is_working:
+        if not connected:
             return None
         # custom commands, perform each one separately and save output incrementally
         if self.is_custom:
@@ -1063,6 +1075,14 @@ class AbstractBatchCommand(ValidateOrgMixin, TimeStampedEditableModel):
             elif self.location_id:
                 self.organization = self.location.organization
         self._validate_org_relations()
+        if self.organization_id and not self.organization.is_active:
+            raise ValidationError(
+                {
+                    "organization": _(
+                        "Select an active organization to send a mass command."
+                    )
+                }
+            )
         Command = load_model("connection", "Command")
         allowed = dict(
             Command.get_org_allowed_commands(organization_id=self.organization_id)
@@ -1112,6 +1132,14 @@ class AbstractBatchCommand(ValidateOrgMixin, TimeStampedEditableModel):
             qs = qs.filter(devicelocation__location=self.location)
         return qs.order_by("-created")
 
+    def _get_eligible_targets(self, devices):
+        Device = load_model("config", "Device")
+        if devices is None:
+            return Device.filter_operational(self.resolve_devices())
+        # Explicit API targets remain visible in skipped_devices if validation
+        # prevents command creation. Searches include operational devices only.
+        return list(devices)
+
     @classmethod
     def execute(cls, **kwargs):
         """
@@ -1124,25 +1152,20 @@ class AbstractBatchCommand(ValidateOrgMixin, TimeStampedEditableModel):
         batch = cls(**kwargs)
         with transaction.atomic():
             batch.full_clean()
+            cls._validate_devices_org(
+                devices_list, batch.organization_id, system_wide=system_wide
+            )
+            targets = batch._get_eligible_targets(devices_list)
             if devices_list is None:
-                # the batch is still unsaved, so this matches the
-                # organization, group and location
-                devices_list = list(
-                    batch.resolve_devices().values_list("pk", flat=True)
-                )
-                batch.save()
-                batch.devices.set(devices_list)
-            else:
-                cls._validate_devices_org(
-                    devices_list, batch.organization_id, system_wide=system_wide
-                )
-                batch.save()
-                batch.devices.set(devices_list)
-                batch._validate_org_relations()
-            if not devices_list:
+                targets = list(targets.values_list("pk", flat=True))
+            if not targets:
                 raise ValidationError(
                     _("No devices match the specified criteria."),
                 )
+            batch.save()
+            batch.devices.set(targets)
+            if devices_list is not None:
+                batch._validate_org_relations()
         transaction.on_commit(lambda: launch_batch_command.delay(batch.pk))
         return batch
 
@@ -1166,9 +1189,7 @@ class AbstractBatchCommand(ValidateOrgMixin, TimeStampedEditableModel):
         else:
             batch._validate_org_relations()
         cls._validate_devices_org(devices_list, batch.organization_id)
-        if devices_list is not None:
-            return {"devices": list(devices_list)}
-        return {"devices": batch.resolve_devices()}
+        return {"devices": batch._get_eligible_targets(devices_list)}
 
     def _clean_sensitive_info(self):
         if self.type == "change_password":
@@ -1221,7 +1242,7 @@ class AbstractBatchCommand(ValidateOrgMixin, TimeStampedEditableModel):
         self.skipped_devices = {}
         created_count = 0
         self._skip_transferred_devices()
-        for device in self.resolve_devices().iterator():
+        for device in self.resolve_devices().select_related("organization").iterator():
             command = Command(
                 device=device,
                 type=self.type,
