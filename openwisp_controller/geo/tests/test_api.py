@@ -685,7 +685,7 @@ class TestGeoApi(
         f1.refresh_from_db()
         self.assertEqual(f1.organization_id, l1.organization_id)
         temporary_image.seek(0)
-        data["organization"] = str(self._create_organization().pk)
+        data["organization"] = "not-a-valid-organization"
         response = self.client.put(
             path, encode_multipart(BOUNDARY, data), content_type=MULTIPART_CONTENT
         )
