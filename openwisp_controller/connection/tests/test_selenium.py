@@ -144,7 +144,7 @@ class TestDeviceAdmin(
         self.wait_for_visibility(
             By.XPATH,
             '//div[contains(@class,"dynamic-command_set-2")]'
-            '//div[contains(@class,"field-input")]'
+            '//div[contains(@class,"field-input_data")]'
             '//div[contains(.,"injected-command")]',
             timeout=5,
         )
@@ -152,7 +152,7 @@ class TestDeviceAdmin(
             element.text
             for element in self.find_elements(
                 by=By.CSS_SELECTOR,
-                value=".dynamic-command_set-2 .field-input .readonly",
+                value=".dynamic-command_set-2 .field-input_data .readonly",
             )
         ]
         self.assertIn(command, inputs, "the command input is not displayed as text")
@@ -161,6 +161,77 @@ class TestDeviceAdmin(
                 By.CSS_SELECTOR, "#command_set-2-group .injected"
             ),
             "the command input was rendered as HTML",
+        )
+        # the entry created by JavaScript has the same layout
+        # as the entries rendered by the server
+        self.assertEqual(
+            self._get_command_input_layout("injected-command"),
+            {"whiteSpace": "pre", "overflowX": "auto", "maxWidth": "100%"},
+        )
+
+    def test_device_form_command_input_layout_after_reload(self):
+        org = self._get_org()
+        device_conn = self._create_device_connection(
+            device=self._create_config(organization=org).device,
+            credentials=self._create_credentials(organization=org),
+        )
+        long_command = "echo " + "long-argument-" * 40
+        multiline_command = "if true; then\n    echo indented\nfi"
+        self._create_command(device_conn=device_conn, input={"command": long_command})
+        self._create_command(
+            device_conn=device_conn, input={"command": multiline_command}
+        )
+        self.login()
+        self.open(
+            reverse(
+                f"admin:{self.config_app_label}_device_change",
+                args=[device_conn.device_id],
+            )
+        )
+        self.hide_loading_overlay()
+        self.wait_for_visibility(
+            By.CSS_SELECTOR,
+            "#tabs-container li.recent.commands",
+        )
+        self.find_element(
+            by=By.CSS_SELECTOR, value="#tabs-container li.recent.commands a"
+        ).click()
+        self.wait_for_visibility(By.CSS_SELECTOR, ".field-input_data .readonly")
+        expected = {"whiteSpace": "pre", "overflowX": "auto", "maxWidth": "100%"}
+        with self.subTest("long command"):
+            self.assertEqual(self._get_command_input_layout("long-argument-"), expected)
+            # the long line scrolls inside the input area
+            # instead of widening the page
+            metrics = self.web_driver.execute_script(
+                "const el = [...document.querySelectorAll("
+                "'.field-input_data .readonly')].find("
+                "e => e.textContent.includes('long-argument-'));"
+                "return {scrollWidth: el.scrollWidth, clientWidth: el.clientWidth,"
+                " right: el.getBoundingClientRect().right,"
+                " pageWidth: document.documentElement.clientWidth};"
+            )
+            self.assertGreater(metrics["scrollWidth"], metrics["clientWidth"], metrics)
+            self.assertLessEqual(metrics["right"], metrics["pageWidth"], metrics)
+        with self.subTest("multiline command"):
+            self.assertEqual(self._get_command_input_layout("indented"), expected)
+            # the indentation is preserved
+            self.assertTrue(
+                self.web_driver.execute_script(
+                    "return [...document.querySelectorAll("
+                    "'.field-input_data .readonly')].some("
+                    "e => e.innerText.includes('    echo indented'));"
+                )
+            )
+
+    def _get_command_input_layout(self, text):
+        return self.web_driver.execute_script(
+            "const el = [...document.querySelectorAll("
+            "'.field-input_data .readonly')].find("
+            "e => e.textContent.includes(arguments[0]));"
+            "const style = getComputedStyle(el);"
+            "return {whiteSpace: style.whiteSpace, overflowX: style.overflowX,"
+            " maxWidth: style.maxWidth};",
+            text,
         )
 
 
