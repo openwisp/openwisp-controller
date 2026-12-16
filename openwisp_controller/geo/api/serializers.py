@@ -87,7 +87,10 @@ class FloorPlanSerializer(BaseFloorPlanSerializer, ValidatedModelSerializer):
             "location",
             "organization",
         ]
-        extra_kwargs = {"organization": {"required": False}}
+        # The location determines the organization, so callers do not need to supply it.
+        read_only_fields = BaseFloorPlanSerializer.Meta.read_only_fields + [
+            "organization"
+        ]
 
     def validate(self, data):
         if data.get("location"):
