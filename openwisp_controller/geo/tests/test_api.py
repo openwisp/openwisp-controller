@@ -684,6 +684,15 @@ class TestGeoApi(
         self.assertEqual(response.data["organization"], l1.organization_id)
         f1.refresh_from_db()
         self.assertEqual(f1.organization_id, l1.organization_id)
+        temporary_image.seek(0)
+        data["organization"] = str(self._create_organization().pk)
+        response = self.client.put(
+            path, encode_multipart(BOUNDARY, data), content_type=MULTIPART_CONTENT
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["organization"], l1.organization_id)
+        f1.refresh_from_db()
+        self.assertEqual(f1.organization_id, l1.organization_id)
 
     def test_patch_floorplan_detail(self):
         f1 = self._create_floorplan()
