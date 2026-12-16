@@ -1116,6 +1116,43 @@ class TestWireguardTransaction(BaseTestVpn, TestWireguardVpnMixin, TransactionTe
                 [{"key": "new-token"}],
             )
 
+    @mock.patch("openwisp_controller.config.tasks.requests.post")
+    def test_webhook_auth_token_cleared_in_transaction(self, mocked_post):
+        mocked_post.return_value = self.mock_response
+        _, vpn, _ = self._create_wireguard_vpn_template(
+            vpn_options={
+                "webhook_endpoint": "https://example.com/trigger-update",
+                "auth_token": "openwisp",
+            }
+        )
+        mocked_post.reset_mock()
+        with transaction.atomic():
+            vpn.webhook_endpoint = "https://example.com/trigger-update"
+            vpn.save()
+            vpn.auth_token = ""
+            vpn.save()
+        self.assertEqual(
+            mocked_post.call_count, 0, "expected no request for a cleared token"
+        )
+
+    @mock.patch("openwisp_controller.config.tasks.requests.post")
+    def test_webhook_vpn_deleted_in_transaction(self, mocked_post):
+        mocked_post.return_value = self.mock_response
+        _, vpn, _ = self._create_wireguard_vpn_template(
+            vpn_options={
+                "webhook_endpoint": "https://example.com/trigger-update",
+                "auth_token": "openwisp",
+            }
+        )
+        mocked_post.reset_mock()
+        with transaction.atomic():
+            vpn.webhook_endpoint = "https://example.com/trigger-update"
+            vpn.save()
+            Vpn.objects.filter(pk=vpn.pk).delete()
+        self.assertEqual(
+            mocked_post.call_count, 0, "expected no request for a deleted VPN"
+        )
+
 
 class TestVxlan(BaseTestVpn, TestVxlanWireguardVpnMixin, TestCase):
     def test_vxlan_config_creation(self):
