@@ -1040,6 +1040,9 @@ Create Floor Plan
 
     POST /api/v1/controller/floorplan/
 
+The ``organization`` field is read-only and is derived from the location.
+Any submitted ``organization`` value is ignored.
+
 Get Floor Plan Details
 ~~~~~~~~~~~~~~~~~~~~~~
 
@@ -1288,6 +1291,9 @@ Create New CA
 
     POST /api/v1/controller/ca/
 
+Include ``organization`` in the request. A superuser creating a shared CA
+must explicitly set it to ``null``.
+
 Import Existing CA
 ~~~~~~~~~~~~~~~~~~
 
@@ -1297,9 +1303,9 @@ Import Existing CA
 
 .. note::
 
-    To import an existing CA, only ``name``, ``certificate`` and
-    ``private_key`` fields have to be filled in the ``HTML`` form or
-    included in the ``JSON`` format.
+    To import an existing CA, provide ``name``, ``certificate``,
+    ``private_key`` and ``organization`` in the ``HTML`` form or ``JSON``
+    request, following the organization requirement above.
 
 Get CA Detail
 ~~~~~~~~~~~~~
