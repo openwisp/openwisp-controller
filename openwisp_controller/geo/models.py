@@ -2,6 +2,7 @@ import swapper
 
 from .base.models import (
     AbstractOrganizationGeoSettings,
+    BaseDeviceGroupLocation,
     BaseDeviceLocation,
     BaseFloorPlan,
     BaseLocation,
@@ -24,6 +25,12 @@ class DeviceLocation(BaseDeviceLocation):
     class Meta(BaseDeviceLocation.Meta):
         abstract = False
         swappable = swapper.swappable_setting("geo", "DeviceLocation")
+
+
+class DeviceGroupLocation(BaseDeviceGroupLocation):
+    class Meta(BaseDeviceGroupLocation.Meta):
+        abstract = False
+        swappable = swapper.swappable_setting("geo", "DeviceGroupLocation")
 
 
 class OrganizationGeoSettings(AbstractOrganizationGeoSettings):

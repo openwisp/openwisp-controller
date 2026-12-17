@@ -760,11 +760,13 @@ class DeviceAdmin(MultitenantAdminMixin, BaseConfigAdmin, CopyableFieldsAdmin):
                 group_id = None
                 if group:
                     group_id = group.id
+                bulk_cache = {}
                 for device in old_group_qs:
                     Device._send_device_group_changed_signal(
                         instance=device,
                         group_id=group_id,
                         old_group_id=device.group_id,
+                        bulk_cache=bulk_cache,
                     )
             self.message_user(
                 request,
