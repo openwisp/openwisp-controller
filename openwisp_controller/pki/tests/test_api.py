@@ -53,10 +53,23 @@ class TestPkiApi(
         self.assertEqual(Ca.objects.count(), 0)
         path = reverse("pki_api:ca_list")
         data = self._ca_data
-        with self.assertNumQueries(3):
-            r = self.client.post(path, data, content_type="application/json")
-        self.assertEqual(r.status_code, 201)
-        self.assertEqual(Ca.objects.count(), 1)
+
+        with self.subTest("Organization omitted"):
+            missing_organization = data.copy()
+            missing_organization.pop("organization")
+            r = self.client.post(
+                path, missing_organization, content_type="application/json"
+            )
+            self.assertEqual(r.status_code, 400)
+            self.assertEqual(r.data["organization"][0].code, "required")
+            self.assertFalse(Ca.objects.exists())
+
+        with self.subTest("Shared CA requested explicitly"):
+            with self.assertNumQueries(3):
+                r = self.client.post(path, data, content_type="application/json")
+            self.assertEqual(r.status_code, 201)
+            self.assertEqual(Ca.objects.count(), 1)
+            self.assertIsNone(Ca.objects.get().organization_id)
 
     def test_ca_post_with_extensions_field(self):
         self.assertEqual(Ca.objects.count(), 0)
