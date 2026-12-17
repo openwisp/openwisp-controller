@@ -1,14 +1,21 @@
-from django.contrib import admin
-from django.db.models import Q
+from ipaddress import ip_address, ip_network
+
+from django.contrib import admin, messages
 from django.utils.translation import gettext_lazy as _
 from swapper import load_model
 
+from openwisp_controller.config.utils import (
+    filter_ipam_queryset,
+    get_devices_for_ip_queryset,
+    get_devices_for_subnet_queryset,
+)
 from openwisp_utils.admin_theme.filters import AutocompleteFilter, SimpleInputFilter
 
 from . import settings as app_settings
 
 SubnetDivisionIndex = load_model("subnet_division", "SubnetDivisionIndex")
 SubnetDivisionRule = load_model("subnet_division", "SubnetDivisionRule")
+IpAddress = load_model("openwisp_ipam", "IpAddress")
 Subnet = load_model("openwisp_ipam", "Subnet")
 Vpn = load_model("config", "Vpn")
 
@@ -34,14 +41,50 @@ class SubnetFilter(SimpleInputFilter):
     title = _("subnet")
 
     def queryset(self, request, queryset):
-        if self.value() is not None:
-            master_subnet_key = (
-                "config__subnetdivisionindex__subnet__master_subnet__subnet"
+        value = (self.value() or "").strip()
+        if not value:
+            return queryset
+        try:
+            subnet_qs = filter_ipam_queryset(
+                Subnet.objects.all(),
+                value=value,
+                parser=lambda val: ip_network(val, strict=False),
+                field="subnet",
+                request=request,
+                org_field="organization",
             )
-            return queryset.filter(
-                Q(**{master_subnet_key: self.value()})
-                | Q(config__subnetdivisionindex__subnet__subnet=self.value())
-            ).distinct()
+        except ValueError:
+            messages.error(request, _("Invalid subnet."))
+            return queryset.none()
+        return queryset.filter(get_devices_for_subnet_queryset(subnet_qs)).distinct()
+
+
+class IpAddressFilter(SimpleInputFilter):
+    """
+    Filters Device queryset for input IP address
+    using SubnetDivisionIndex and VpnClient
+    """
+
+    parameter_name = "ip_address"
+    title = _("IP address")
+
+    def queryset(self, request, queryset):
+        value = (self.value() or "").strip()
+        if not value:
+            return queryset
+        try:
+            ip_qs = filter_ipam_queryset(
+                IpAddress.objects.all(),
+                value=value,
+                parser=ip_address,
+                field="ip_address",
+                request=request,
+                org_field="subnet__organization",
+            )
+        except ValueError:
+            messages.error(request, _("Invalid IP address."))
+            return queryset.none()
+        return queryset.filter(get_devices_for_ip_queryset(ip_qs)).distinct()
 
 
 class DeviceFilter(SimpleInputFilter):
