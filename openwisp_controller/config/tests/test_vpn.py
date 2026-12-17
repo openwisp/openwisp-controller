@@ -7,6 +7,7 @@ import requests
 from celery.exceptions import Retry, SoftTimeLimitExceeded
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.db.models.signals import post_save
 from django.db.utils import IntegrityError
 from django.test import TestCase, TransactionTestCase
@@ -971,6 +972,183 @@ class TestWireguardTransaction(BaseTestVpn, TestWireguardVpnMixin, TransactionTe
                 device.config.templates.remove(template)
                 handler.assert_called_once()
 
+    @mock.patch("openwisp_controller.config.tasks.requests.post")
+    def test_bulk_delete_webhook(self, mocked_post):
+        """Changes made in one transaction send one webhook request per VPN."""
+        mocked_post.return_value = self.mock_response
+        device, vpn, template = self._create_wireguard_vpn_template(
+            vpn_options={
+                "webhook_endpoint": "https://example.com/trigger-update",
+                "auth_token": "openwisp",
+            }
+        )
+        org = device.organization
+        created = 0
+
+        def create_devices(prefix, count, *templates):
+            nonlocal created
+            devices = []
+            for i in range(count):
+                created += 1
+                d = self._create_device_config(
+                    device_opts={
+                        "name": f"{prefix}{i}",
+                        "mac_address": f"00:11:22:33:55:{created:02x}",
+                        "organization": org,
+                    }
+                )
+                d.config.templates.add(*templates)
+                devices.append(d)
+            return devices
+
+        with self.subTest("bulk delete sends one request"):
+            devices = create_devices("bulk", 3, template)
+            mocked_post.reset_mock()
+            Device.objects.filter(pk__in=[d.pk for d in devices]).delete()
+            self.assertEqual(
+                mocked_post.call_count, 1, "expected one webhook request per VPN"
+            )
+
+        with self.subTest("change made while the update runs gets its own request"):
+            first, second, third = create_devices("running", 3, template)
+            peers_sent = []
+
+            def post(*args, **kwargs):
+                peers_sent.append(
+                    len(Vpn.objects.get(pk=vpn.pk)._get_wireguard_peers())
+                )
+                if len(peers_sent) == 1:
+                    third.delete(check_deactivated=False)
+                return self.mock_response
+
+            mocked_post.reset_mock()
+            mocked_post.side_effect = post
+            Device.objects.filter(pk__in=[first.pk, second.pk]).delete()
+            mocked_post.side_effect = None
+            # first request still lists "third", the second one reflects its removal
+            self.assertEqual(peers_sent, [2, 1])
+
+        with self.subTest("rolled back savepoint does not drop the request"):
+            kept, rolled_back = create_devices("savepoint", 2, template)
+            mocked_post.reset_mock()
+            with transaction.atomic():
+                try:
+                    with transaction.atomic():
+                        rolled_back.delete(check_deactivated=False)
+                        raise IntegrityError
+                except IntegrityError:
+                    pass
+                kept.delete(check_deactivated=False)
+            self.assertEqual(mocked_post.call_count, 1)
+
+        with self.subTest("one request per affected VPN"):
+            vpn2 = self._create_wireguard_vpn(
+                name="test2",
+                subnet=self._create_subnet(
+                    name="wireguard 2", subnet="10.1.0.0/16", organization=None
+                ),
+                webhook_endpoint="https://example.org/trigger-update",
+                auth_token="openwisp2",
+            )
+            template2 = self._create_template(
+                name="wireguard2", type="vpn", vpn=vpn2, auto_cert=True, config={}
+            )
+            devices = (
+                create_devices("vpn-one", 1, template)
+                + create_devices("vpn-two", 1, template2)
+                + create_devices("vpn-both", 1, template, template2)
+            )
+            mocked_post.reset_mock()
+            Device.objects.filter(pk__in=[d.pk for d in devices]).delete()
+            self.assertEqual(
+                sorted(call.args[0] for call in mocked_post.call_args_list),
+                [
+                    "https://example.com/trigger-update",
+                    "https://example.org/trigger-update",
+                ],
+            )
+
+    @mock.patch("openwisp_controller.config.tasks.requests.post")
+    def test_webhook_settings_changed_in_transaction(self, mocked_post):
+        """The webhook uses the settings found at commit, not at save time."""
+        mocked_post.return_value = self.mock_response
+        _, vpn, _ = self._create_wireguard_vpn_template(
+            vpn_options={
+                "webhook_endpoint": "https://example.com/trigger-update",
+                "auth_token": "openwisp",
+            }
+        )
+
+        with self.subTest("endpoint changed between two saves"):
+            mocked_post.reset_mock()
+            with transaction.atomic():
+                vpn.webhook_endpoint = "https://old.example.com/trigger-update"
+                vpn.save()
+                vpn.webhook_endpoint = "https://new.example.com/trigger-update"
+                vpn.save()
+            self.assertEqual(
+                [call.args[0] for call in mocked_post.call_args_list],
+                ["https://new.example.com/trigger-update"],
+            )
+
+        with self.subTest("endpoint cleared before commit"):
+            mocked_post.reset_mock()
+            with transaction.atomic():
+                vpn.webhook_endpoint = "https://new.example.com/trigger-update"
+                vpn.save()
+                vpn.webhook_endpoint = ""
+                vpn.save()
+            self.assertEqual(
+                mocked_post.call_count, 0, "expected no request for a cleared endpoint"
+            )
+
+        with self.subTest("token changed between two saves"):
+            vpn.webhook_endpoint = "https://example.com/trigger-update"
+            vpn.save()
+            mocked_post.reset_mock()
+            with transaction.atomic():
+                vpn.auth_token = "old-token"
+                vpn.save()
+                vpn.auth_token = "new-token"
+                vpn.save()
+            self.assertEqual(
+                [call.kwargs["params"] for call in mocked_post.call_args_list],
+                [{"key": "new-token"}],
+            )
+
+    @mock.patch("openwisp_controller.config.tasks.requests.post")
+    def test_webhook_auth_token_cleared_in_transaction(self, mocked_post):
+        mocked_post.return_value = self.mock_response
+        _, vpn, _ = self._create_wireguard_vpn_template(
+            vpn_options={
+                "webhook_endpoint": "https://example.com/trigger-update",
+                "auth_token": "openwisp",
+            }
+        )
+        with mock.patch.object(trigger_vpn_server_endpoint, "delay") as mocked_delay:
+            with transaction.atomic():
+                vpn.webhook_endpoint = "https://example.com/trigger-update"
+                vpn.save()
+                vpn.auth_token = ""
+                vpn.save()
+        mocked_delay.assert_not_called()
+
+    @mock.patch("openwisp_controller.config.tasks.requests.post")
+    def test_webhook_vpn_deleted_in_transaction(self, mocked_post):
+        mocked_post.return_value = self.mock_response
+        _, vpn, _ = self._create_wireguard_vpn_template(
+            vpn_options={
+                "webhook_endpoint": "https://example.com/trigger-update",
+                "auth_token": "openwisp",
+            }
+        )
+        with mock.patch.object(trigger_vpn_server_endpoint, "delay") as mocked_delay:
+            with transaction.atomic():
+                vpn.webhook_endpoint = "https://example.com/trigger-update"
+                vpn.save()
+                Vpn.objects.filter(pk=vpn.pk).delete()
+        mocked_delay.assert_not_called()
+
 
 class TestVxlan(BaseTestVpn, TestVxlanWireguardVpnMixin, TestCase):
     def test_vxlan_config_creation(self):
@@ -1154,6 +1332,29 @@ class TestVxlanTransaction(
                 config = vpn.get_config()
             self.assertEqual(config["wireguard"][0]["name"], "wg2")
             self.assertEqual(config["wireguard"][0]["port"], 51821)
+
+    @mock.patch("openwisp_controller.config.tasks.requests.post")
+    def test_bulk_delete_webhook(self, mocked_post):
+        mocked_post.return_value = self.mock_response
+        device, vpn, template = self._create_vxlan_vpn_template(
+            vpn_options={
+                "webhook_endpoint": "https://example.com/trigger-update",
+                "auth_token": "openwisp",
+            }
+        )
+        device2 = self._create_device_config(
+            device_opts={
+                "name": "test2",
+                "mac_address": "11:11:22:33:44:55",
+                "organization": device.organization,
+            }
+        )
+        device2.config.templates.add(template)
+        mocked_post.reset_mock()
+        Device.objects.filter(pk__in=[device.pk, device2.pk]).delete()
+        self.assertEqual(
+            mocked_post.call_count, 1, "expected one webhook request per VPN"
+        )
 
     def test_unicast_vxlan_tunnels(self):
         tunnel, _ = self._create_vxlan_tunnel(
