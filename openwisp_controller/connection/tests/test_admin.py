@@ -28,7 +28,12 @@ from ... import settings as module_settings
 from ...config.admin import DeviceAdmin
 from ...tests import _get_updated_templates_settings
 from ...tests.utils import TestAdminMixin
-from ..admin import BatchCommandAdmin, BatchCommandDeviceAdminMixin
+from ..admin import (
+    BatchCommandAdmin,
+    BatchCommandDeviceAdminMixin,
+    CommandWritableInline,
+    DeviceConnectionInline,
+)
 from ..connectors.ssh import Ssh
 from ..filters import GroupFilter, LocationFilter, TypeFilter
 from ..utils import format_localized_datetime
@@ -119,6 +124,42 @@ class TestConnectionAdmin(TestAdminMixin, CreateConnectionsMixin, TestCase):
             visible=[str(data["cred1"].name) + str(" (SSH)")],
             hidden=[str(data["cred2"].name) + str(" (SSH)"), data["cred3_inactive"]],
             select_widget=True,
+            superuser_hidden=[data["cred3_inactive"]],
+        )
+
+    def test_credentials_disabled_org_admin_crud(self):
+        org = self._create_org(name="disabled-org", slug="disabled-org")
+        credentials = self._create_credentials(
+            organization=org, name="disabled-credentials"
+        )
+        create_data = {
+            "organization": str(org.pk),
+            "connector": credentials.connector,
+            "params": json.dumps(credentials.params),
+        }
+        self.client.force_login(self._get_admin())
+        response = self.client.post(
+            reverse(f"admin:{self.app_label}_credentials_add"),
+            {**create_data, "name": "active-credentials"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            Credentials.objects.filter(name="active-credentials").count(), 1
+        )
+        org.is_active = False
+        org.save(update_fields=["is_active"])
+        self._test_disabled_org_admin_crud(
+            credentials,
+            change_data={"name": "renamed-credentials"},
+            create_data={**create_data, "name": "new-credentials"},
+        )
+
+    def test_credentials_disabled_org_admin_org_field_excludes_disabled(self):
+        active_org = self._get_org()
+        disabled_org = self._create_org(name="disabled-org", is_active=False)
+        add_url = reverse(f"admin:{self.app_label}_credentials_add")
+        self._test_disabled_org_admin_org_field_excludes_disabled(
+            add_url, disabled_org, organization=active_org
         )
 
     def test_credentials_jsonschema_widget_media(self):
@@ -313,6 +354,24 @@ class TestCommandInlines(TestAdminMixin, CreateConnectionsMixin, TestCase):
         response = self.client.get(path)
         self.assertNotContains(response, "id_command_set")
 
+    def test_device_disabled_org_admin_inline_readonly(self):
+        active_device = self.device
+        disabled_org = self._create_org(name="disabled-org", is_active=False)
+        disabled_credentials = self._create_credentials(
+            organization=disabled_org, name="disabled-credentials"
+        )
+        disabled_device_connection = self._create_device_connection(
+            credentials=disabled_credentials
+        )
+        disabled_device = disabled_device_connection.device
+        model_admin = admin.site._registry[Device]
+        self._test_disabled_org_admin_inline_readonly(
+            model_admin,
+            disabled_device,
+            active_obj=active_device,
+            inline_models=(DeviceConnectionInline, CommandWritableInline),
+        )
+
     def test_commands_schema_view(self):
         url = reverse(
             f"admin:{Command._meta.app_label}_{Command._meta.model_name}_schema"
@@ -402,10 +461,13 @@ class TestBatchCommandAdmin(BatchCommandMixin, TestCase):
         with self.subTest("the operator group can reach the wizard"):
             operator = self._create_operator(organizations=[org])
             self.client.force_login(operator)
+            response = self.client.get(self.execute_url)
+            self.assertEqual(response.status_code, 200)
             self.assertFalse(
-                BatchCommandAdmin(BatchCommand, admin.site).has_add_permission(None)
+                BatchCommandAdmin(BatchCommand, admin.site).has_add_permission(
+                    response.wsgi_request
+                )
             )
-            self.assertEqual(self.client.get(self.execute_url).status_code, 200)
 
         with self.subTest("a target is required for non superusers"):
             response = self._post_execute()
@@ -510,6 +572,22 @@ class TestBatchCommandAdmin(BatchCommandMixin, TestCase):
             self.assertIn(group2, form.fields["group"].queryset)
             self.assertIn(location2, form.fields["location"].queryset)
             self.assertIn(org2, form.fields["organization"].queryset)
+
+        with self.subTest("disabled organizations are not offered"):
+            self._login()
+            disabled_org = self._create_org(
+                name="disabled-org", slug="disabled-org", is_active=False
+            )
+            disabled_group = DeviceGroup.objects.create(
+                name="disabled-group", organization=disabled_org
+            )
+            disabled_location = Location.objects.create(
+                name="disabled-location", type="indoor", organization=disabled_org
+            )
+            form = self.client.get(self.execute_url).context["form"]
+            self.assertNotIn(disabled_org, form.fields["organization"].queryset)
+            self.assertNotIn(disabled_group, form.fields["group"].queryset)
+            self.assertNotIn(disabled_location, form.fields["location"].queryset)
 
     def test_wizard_schema_view(self):
         org = self._get_org()
@@ -1178,6 +1256,71 @@ class TestBatchCommandAdmin(BatchCommandMixin, TestCase):
             self.assertIn(
                 "All devices must belong to the same organization",
                 " ".join(self._messages(response)),
+            )
+
+    def test_device_action_skips_disabled_organization_devices(self):
+        org = self._get_org()
+        org2 = self._create_org(name="org2", slug="org2")
+        disabled_org = self._create_org(name="disabled-org", slug="disabled-org")
+        active_devices = [
+            self._create_device(
+                name=f"device{index}",
+                mac_address=f"00:11:22:33:44:0{index}",
+                organization=org,
+            )
+            for index in range(2)
+        ]
+        org2_device = self._create_device(
+            name="device-org2", mac_address="00:11:22:33:44:08", organization=org2
+        )
+        disabled_device = self._create_device(
+            name="device-disabled",
+            mac_address="00:11:22:33:44:09",
+            organization=disabled_org,
+        )
+        disabled_org.is_active = False
+        disabled_org.save()
+        self._login()
+        skipped_message = (
+            "1 selected device belongs to a disabled organization and was skipped."
+        )
+
+        with self.subTest("a mixed selection keeps the active devices"):
+            response = self._post_device_action(active_devices + [disabled_device])
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(
+                set(response.context["form"].device_ids),
+                {str(device.pk) for device in active_devices},
+            )
+            self.assertEqual(
+                self._messages(response),
+                [
+                    "The command will run on the 2 devices you selected. "
+                    + skipped_message
+                ],
+            )
+
+        with self.subTest("selecting every device stays system-wide"):
+            response = self._post_device_action(
+                active_devices + [org2_device, disabled_device], select_across=True
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(
+                self._messages(response),
+                ["The command will run on all devices. " + skipped_message],
+            )
+            self._start_wizard()
+            response = self.client.get(self._confirm_url())
+            self.assertEqual(
+                set(response.context["cl"].queryset), {*active_devices, org2_device}
+            )
+
+        with self.subTest("a selection of only disabled devices is refused"):
+            response = self._post_device_action([disabled_device])
+            self.assertRedirects(response, self.device_changelist_url)
+            self.assertEqual(
+                self._messages(response),
+                ["No devices match the specified criteria. " + skipped_message],
             )
 
     def test_device_action_permissions_and_scope(self):
@@ -1898,3 +2041,20 @@ class TestBatchCommandAdmin(BatchCommandMixin, TestCase):
                 hidden=[location2.name],
                 administrator=True,
             )
+
+    def test_wizard_requires_new_review_when_device_starts_deactivating(self):
+        org = self._get_org()
+        device = self._create_device(organization=org)
+        self._login()
+        wizard = self._start_wizard(organization=str(org.pk))
+        self.client.get(self._confirm_url())
+        device.deactivate()
+        response = self._post_confirm(wizard["token"])
+        self.assertRedirects(response, self._confirm_url(wizard["id"]))
+        self.assertIn(
+            "The targeted devices changed, please review them again.",
+            self._messages(response),
+        )
+        review = self.client.get(self._confirm_url(wizard["id"]))
+        self.assertNotIn(device, review.context["cl"].result_list)
+        self.assertEqual(BatchCommand.objects.count(), 0)

@@ -4,6 +4,7 @@ from datetime import timedelta
 from unittest import mock
 from uuid import uuid4
 
+from django.contrib.contenttypes.models import ContentType
 from django.contrib.gis.geos import GEOSGeometry, Point
 from django.core.cache import cache
 from django.core.exceptions import ImproperlyConfigured, ValidationError
@@ -736,10 +737,13 @@ class TestEstimatedLocationTransaction(
             old_location = device2.devicelocation.location
             device2.last_ip = "172.217.22.10"
             device2.save()
-            # 3 queries related to notifications cleanup,
+            # Warm the notification cleanup lookup so query counts do not depend
+            # on whether earlier tests cached the location's content type.
+            ContentType.objects.get_for_model(Location)
+            # 2 queries related to notifications cleanup,
             # 1 to set BatchCommand.location to NULL when the location is deleted
             device2.refresh_from_db()
-            with self.assertNumQueries(17):
+            with self.assertNumQueries(16):
                 manage_estimated_locations(device2.pk, device2.last_ip)
             mock_info.assert_called_once_with(
                 f"Estimated location saved successfully for {device2.pk}"
@@ -1031,6 +1035,37 @@ class TestEstimatedLocationTransaction(
         device = self._create_device(last_ip=whois_obj.ip_address)
         device.deactivate()
         manage_estimated_locations(device.pk, device.last_ip)
+        mock_info.assert_called_once_with(
+            f"Device {device.pk} no longer needs estimated location "
+            f"for {device.last_ip}"
+        )
+
+    @mock.patch.object(config_app_settings, "WHOIS_CONFIGURED", True)
+    @mock.patch(_ESTIMATED_LOCATION_INFO_LOGGER)
+    @mock.patch(
+        "openwisp_controller.geo.estimated_location.service.current_app.send_task"
+    )
+    @mock.patch("openwisp_controller.config.handlers.chain")
+    @mock.patch.object(EstimatedLocationService, "update_from_whois")
+    def test_manage_estimated_locations_skips_disabled_org(
+        self, update_from_whois, mocked_chain, send_task, mock_info
+    ):
+        whois_obj = self._create_whois_info(ip_address="172.217.22.14")
+        device = self._create_device(last_ip=whois_obj.ip_address)
+        send_task.assert_called_once()
+        manage_estimated_locations(device.pk, device.last_ip)
+        update_from_whois.assert_called_once_with(device.last_ip, whois_obj)
+        update_from_whois.reset_mock()
+        device.organization.is_active = False
+        device.organization.save(update_fields=["is_active"])
+        mocked_chain.assert_called_once()
+        device.refresh_from_db()
+        self.assertEqual(device.is_deactivated(), False)
+        manage_estimated_locations(device.pk, device.last_ip)
+        update_from_whois.assert_not_called()
+        self.assertEqual(
+            DeviceLocation.objects.filter(content_object_id=device.pk).exists(), False
+        )
         mock_info.assert_called_once_with(
             f"Device {device.pk} no longer needs estimated location "
             f"for {device.last_ip}"

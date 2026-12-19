@@ -881,15 +881,24 @@ class TestBatchCommandAdmin(BatchCommandAdminMixin, StaticLiveServerTestCase):
                 organization=org2, port=self.ssh_server.port
             ),
         )
+        disabled_org = self._create_org(
+            name="disabled", slug="disabled", is_active=False
+        )
+        disabled_device = self._create_device(
+            name="disabled-device",
+            mac_address="00:11:22:33:44:ff",
+            organization=disabled_org,
+        )
         self.login()
-        self._execute_mass_command_action(devices)
+        self._execute_mass_command_action(devices + [disabled_device])
 
         with self.subTest("the targets are hidden and the scope announced"):
             self.assertEqual(
                 self.find_element(
                     by=By.CSS_SELECTOR, value="ul.messagelist li.warning"
                 ).text,
-                "The command will run on all devices.",
+                "The command will run on all devices. "
+                "1 selected device belongs to a disabled organization and was skipped.",
             )
             self.assertEqual(
                 self.web_driver.find_elements(By.ID, "id_organization"), []
