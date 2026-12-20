@@ -40,6 +40,19 @@ class Migration(migrations.Migration):
                         verbose_name="Estimated Location Enabled",
                     ),
                 ),
+                (
+                    "bssid_estimated_location_enabled",
+                    openwisp_utils.fields.FallbackBooleanChoiceField(
+                        blank=True,
+                        default=None,
+                        fallback=False,
+                        help_text=(
+                            "Whether the BSSID estimated location feature is enabled"
+                        ),
+                        null=True,
+                        verbose_name="BSSID Estimated Location Enabled",
+                    ),
+                ),
                 ("details", models.CharField(blank=True, max_length=64, null=True)),
             ],
             options={

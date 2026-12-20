@@ -222,6 +222,18 @@ class Migration(migrations.Migration):
                         verbose_name="indoor position",
                     ),
                 ),
+                (
+                    "bssid_estimated",
+                    models.BooleanField(
+                        default=False,
+                        editable=False,
+                        help_text=(
+                            "Whether the location was estimated from nearby "
+                            "WiFi access points."
+                        ),
+                        verbose_name="BSSID estimated location",
+                    ),
+                ),
                 ("details", models.CharField(blank=True, max_length=64, null=True)),
                 (
                     "content_object",

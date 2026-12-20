@@ -10,11 +10,18 @@ from django.utils.translation import gettext_lazy as _
 from django_loci.apps import LociConfig
 from swapper import get_model_name
 
-from openwisp_controller.config.signals import whois_fetched, whois_lookup_skipped
+from openwisp_controller.config.signals import (
+    device_last_ip_changed,
+    whois_fetched,
+    whois_lookup_skipped,
+)
+from openwisp_controller.connection.signals import is_working_changed
 from openwisp_utils.admin_theme import register_dashboard_chart
 from openwisp_utils.admin_theme.menu import register_menu_group
 
 from .estimated_location.handlers import (
+    device_last_ip_changed_handler,
+    is_working_changed_handler,
     register_estimated_location_notification_types,
     whois_fetched_handler,
     whois_lookup_skipped_handler,
@@ -68,6 +75,16 @@ class GeoConfig(LociConfig):
         whois_lookup_skipped.connect(
             whois_lookup_skipped_handler,
             dispatch_uid="whois_lookup_skipped_estimated_location_handler",
+        )
+        device_last_ip_changed.connect(
+            device_last_ip_changed_handler,
+            sender=swapper.load_model("config", "Device"),
+            dispatch_uid="device_last_ip_changed_bssid_estimated_location_handler",
+        )
+        is_working_changed.connect(
+            is_working_changed_handler,
+            sender=swapper.load_model("connection", "DeviceConnection"),
+            dispatch_uid="is_working_changed_bssid_estimated_location_handler",
         )
 
     def register_dashboard_charts(self):

@@ -48,6 +48,41 @@ MESSAGE_MAP = {
             "coordinates or address to increase accuracy and clear the estimated flag."
         ),
     },
+    "estimated_location_created_bssid": {
+        "type": "estimated_location_info",
+        "level": "info",
+        "message": _(
+            "Estimated location [{location_name}]({notification.actor_link})"
+            " for device"
+            " [{notification.target}]({notification.target_link})"
+            " {notification.verb} successfully."
+        ),
+        "description": _(
+            "Geographic coordinates were estimated automatically. Edit the "
+            "coordinates or address to increase accuracy and clear the estimated flag."
+        ),
+    },
+    "estimated_location_updated_bssid": {
+        "type": "estimated_location_info",
+        "level": "info",
+        "message": _(
+            "Estimated location [{location_name}]({notification.actor_link})"
+            " for device"
+            " [{notification.target}]({notification.target_link})"
+            " updated successfully."
+        ),
+        "description": _(
+            "Geographic coordinates were updated automatically. Edit the "
+            "coordinates or address to increase accuracy and clear the estimated flag."
+        ),
+    },
+}
+
+ESTIMATED_LOCATION_NOTIFICATION_TYPES = {
+    "estimated_location_created",
+    "estimated_location_updated",
+    "estimated_location_created_bssid",
+    "estimated_location_updated_bssid",
 }
 
 
@@ -102,7 +137,7 @@ def send_estimated_location_notification(
             if not cache.add(cache_key, True, timeout=timeout):
                 return
         notification_data = {}
-        if notify_type in {"estimated_location_created", "estimated_location_updated"}:
+        if notify_type in ESTIMATED_LOCATION_NOTIFICATION_TYPES:
             notification_data["location_name"] = str(actor or device)
         notify.send(
             sender=actor or device,
@@ -140,4 +175,25 @@ def get_location_defaults_from_whois(whois_obj):
         "is_mobile": False,
         "geometry": whois_obj.coordinates,
         "address": whois_obj.formatted_address,
+    }
+
+
+def get_location_defaults_from_bssid(device, coordinates):
+    """
+    Create default location data from BSSID geolocation coordinates.
+
+    Args:
+        device: Device instance associated with the estimated location
+        coordinates: Point instance returned by the geolocation provider
+
+    Returns:
+        dict: Default values for creating an estimated Location instance
+    """
+    name = str(_("Estimated Location: %(device)s") % {"device": device.name})[:75]
+    return {
+        "name": name,
+        "type": "outdoor",
+        "is_mobile": False,
+        "geometry": coordinates,
+        "address": "",
     }

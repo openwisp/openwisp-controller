@@ -856,3 +856,38 @@ Allows enabling the optional :doc:`Estimated Location feature
 .. image:: https://raw.githubusercontent.com/openwisp/openwisp-controller/docs/docs/1.3/estimated-locations/admin-setting.png
     :target: https://raw.githubusercontent.com/openwisp/openwisp-controller/docs/docs/1.3/estimated-locations/admin-setting.png
     :alt: Estimated Location setting
+
+.. _openwisp_controller_bssid_estimated_location_enabled:
+
+``OPENWISP_CONTROLLER_BSSID_ESTIMATED_LOCATION_ENABLED``
+--------------------------------------------------------
+
+============ =========
+**type**:    ``bool``
+**default**: ``False``
+============ =========
+
+Allows enabling the optional :ref:`BSSID Estimated Location
+<bssid_estimated_location>` feature by default for organizations.
+
+.. warning::
+
+    :ref:`OPENWISP_CONTROLLER_GOOGLE_GEOLOCATION_API_KEY
+    <openwisp_controller_google_geolocation_api_key>` must be set before
+    enabling this setting. Enabling BSSID estimated locations without the
+    API key will raise ``ImproperlyConfigured`` at startup time.
+
+.. _openwisp_controller_google_geolocation_api_key:
+
+``OPENWISP_CONTROLLER_GOOGLE_GEOLOCATION_API_KEY``
+--------------------------------------------------
+
+============ =======
+**type**:    ``str``
+**default**: ``""``
+============ =======
+
+Google Geolocation API key used by the :ref:`BSSID Estimated Location
+<bssid_estimated_location>` feature. The key is sent only to the Google
+Geolocation API and is required before the feature can be enabled for an
+organization.

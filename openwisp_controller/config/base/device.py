@@ -15,6 +15,7 @@ from ..signals import (
     device_activated,
     device_deactivated,
     device_group_changed,
+    device_last_ip_changed,
     device_name_changed,
     management_ip_changed,
 )
@@ -119,12 +120,9 @@ class AbstractDevice(OrgMixin, BaseModel):
         verbose_name_plural = app_settings.DEVICE_VERBOSE_NAME[1]
 
     def __init__(self, *args, **kwargs):
-        if (
-            app_settings.WHOIS_CONFIGURED
-            and "last_ip" not in self._changed_checked_fields
-        ):
-            # Initial value for last_ip is required in WHOIS
-            # to remove WHOIS info related to that ip address.
+        if "last_ip" not in self._changed_checked_fields:
+            # Initial value for last_ip is required to detect changes, update
+            # WHOIS data and trigger BSSID estimated locations.
             self._changed_checked_fields = [*self._changed_checked_fields, "last_ip"]
         super().__init__(*args, **kwargs)
         self._set_initial_values_for_changed_checked_fields()
@@ -295,8 +293,7 @@ class AbstractDevice(OrgMixin, BaseModel):
                 self.key = self.generate_key(shared_secret)
         state_adding = self._state.adding
         super().save(*args, **kwargs)
-        if app_settings.WHOIS_CONFIGURED:
-            self._check_last_ip(creating=state_adding)
+        self._check_last_ip(creating=state_adding)
         if state_adding and self.group and self.group.templates.exists():
             self.create_default_config()
         # The value of "self._state.adding" will always be "False"
@@ -553,8 +550,17 @@ class AbstractDevice(OrgMixin, BaseModel):
         """
         if self._initial_last_ip == models.DEFERRED:
             return
-        if creating or self.last_ip != self._initial_last_ip:
-            self.whois_service.process_ip_data_and_location()
-        else:
+        old_last_ip = self._initial_last_ip
+        if creating or self.last_ip != old_last_ip:
+            if app_settings.WHOIS_CONFIGURED:
+                self.whois_service.process_ip_data_and_location()
+            device_last_ip_changed.send(
+                sender=self.__class__,
+                instance=self,
+                last_ip=self.last_ip,
+                old_last_ip=old_last_ip,
+                creating=creating,
+            )
+        elif app_settings.WHOIS_CONFIGURED:
             self.whois_service.update_whois_info()
         self._initial_last_ip = self.last_ip

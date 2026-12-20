@@ -6,8 +6,11 @@ from django.db import transaction
 from swapper import load_model
 
 from openwisp_controller.config import settings as config_app_settings
+from openwisp_controller.config.whois.service import WHOISService
 
+from .. import settings as geo_settings
 from .utils import (
+    get_location_defaults_from_bssid,
     get_location_defaults_from_whois,
     send_estimated_location_notification,
 )
@@ -20,19 +23,7 @@ class EstimatedLocationService:
         self.device = device
 
     @staticmethod
-    def check_estimated_location_enabled(org_id):
-        """
-        Return whether estimated location is enabled for the given organization.
-
-        OrganizationGeoSettings are cached to avoid a DB hit on every check.
-        If no settings exist for the organization, an empty instance is used so
-        that the FallbackBooleanChoiceField can provide the global default.
-        """
-        if not org_id:
-            return False
-        if not config_app_settings.WHOIS_CONFIGURED:
-            return False
-
+    def _get_org_geo_settings(org_id):
         OrganizationGeoSettings = load_model("geo", "OrganizationGeoSettings")
         cache_key = EstimatedLocationService.get_cache_key(org_id)
         org_settings = cache.get(cache_key)
@@ -46,7 +37,52 @@ class EstimatedLocationService:
                 # calls do not hit the database repeatedly.
                 org_settings = OrganizationGeoSettings(organization_id=org_id)
             cache.set(cache_key, org_settings, timeout=24 * 7 * 3600)
-        return org_settings.estimated_location_enabled
+        return org_settings
+
+    @staticmethod
+    def check_whois_estimated_location_enabled(org_id):
+        """
+        Return whether WHOIS-based estimated location is enabled for the
+        given organization.
+        """
+        if not org_id or not config_app_settings.WHOIS_CONFIGURED:
+            return False
+        return EstimatedLocationService._get_org_geo_settings(
+            org_id
+        ).estimated_location_enabled
+
+    @staticmethod
+    def check_bssid_estimated_location_enabled(org_id):
+        """
+        Return whether BSSID-based estimated location is enabled for the
+        given organization.
+        """
+        if not org_id or not geo_settings.GOOGLE_GEOLOCATION_API_KEY:
+            return False
+        return EstimatedLocationService._get_org_geo_settings(
+            org_id
+        ).bssid_estimated_location_enabled
+
+    @staticmethod
+    def check_estimated_location_enabled(org_id):
+        """
+        Return whether any estimated location feature is enabled for the
+        given organization.
+        """
+        return EstimatedLocationService.check_whois_estimated_location_enabled(
+            org_id
+        ) or EstimatedLocationService.check_bssid_estimated_location_enabled(org_id)
+
+    @staticmethod
+    def is_bssid_estimated_location_configured():
+        return bool(geo_settings.GOOGLE_GEOLOCATION_API_KEY)
+
+    @staticmethod
+    def is_estimated_location_configured():
+        return bool(
+            config_app_settings.WHOIS_CONFIGURED
+            or geo_settings.GOOGLE_GEOLOCATION_API_KEY
+        )
 
     @staticmethod
     def get_cache_key(org_id):
@@ -61,20 +97,19 @@ class EstimatedLocationService:
         """
         cache.delete(cls.get_cache_key(instance.organization_id))
 
-    @property
-    def is_estimated_location_enabled(self):
-        return self.check_estimated_location_enabled(self.device.organization_id)
-
-    def trigger_estimated_location_task(self, ip_address):
+    def trigger_estimated_location_task(self, ip_address, force_bssid=False):
         # Do not re-derive estimated location for deactivated devices.
         if self.device.is_deactivated():
             return
 
         def _send():
             try:
+                kwargs = {"device_pk": self.device.pk, "ip_address": ip_address}
+                if force_bssid:
+                    kwargs["force_bssid"] = True
                 current_app.send_task(
                     "whois_estimated_location_task",
-                    kwargs={"device_pk": self.device.pk, "ip_address": ip_address},
+                    kwargs=kwargs,
                 )
             except Exception as e:
                 logger.error(
@@ -85,6 +120,198 @@ class EstimatedLocationService:
                 )
 
         transaction.on_commit(_send)
+
+    @property
+    def is_estimated_location_enabled(self):
+        return self.check_estimated_location_enabled(self.device.organization_id)
+
+    @property
+    def is_bssid_estimated_location_enabled(self):
+        return self.check_bssid_estimated_location_enabled(self.device.organization_id)
+
+    def trigger_bssid_location_task(self, notify=None):
+        if self.device.is_deactivated():
+            return
+        kwargs = {"device_pk": self.device.pk}
+        if notify is not None:
+            kwargs["notify"] = notify
+
+        def _send():
+            try:
+                current_app.send_task(
+                    "bssid_estimated_location_task",
+                    kwargs=kwargs,
+                )
+            except Exception as e:
+                logger.error(
+                    "Failed to enqueue BSSID estimated location task for device %s: %s",
+                    self.device.pk,
+                    e,
+                )
+
+        transaction.on_commit(_send)
+
+    def should_attempt_bssid(self, force=False):
+        if self.device.is_deactivated():
+            return False
+        if not self.is_bssid_estimated_location_enabled:
+            return False
+        device_location = getattr(self.device, "devicelocation", None)
+        current_location = (
+            device_location.location if device_location is not None else None
+        )
+        if current_location and not current_location.is_estimated:
+            return False
+        if (
+            not force
+            and device_location
+            and device_location.bssid_estimated
+            and current_location
+            and current_location.is_estimated
+        ):
+            return False
+        return True
+
+    def should_defer_to_whois(self):
+        if not config_app_settings.WHOIS_CONFIGURED:
+            return False
+        if not WHOISService.is_valid_public_ip_address(self.device.last_ip):
+            return False
+        return self.device.whois_service.is_whois_enabled
+
+    def reset_bssid_estimated_location(self):
+        DeviceLocation = load_model("geo", "DeviceLocation")
+        DeviceLocation.objects.filter(
+            content_object_id=self.device.pk, bssid_estimated=True
+        ).update(bssid_estimated=False)
+
+    def update_from_bssid(self, coordinates, notify=None, force=False):
+        """Create, update, or share an estimated location from BSSID data."""
+        if not coordinates or self.device.is_deactivated():
+            return False
+        if not self.is_bssid_estimated_location_enabled:
+            return False
+        Device = load_model("config", "Device")
+        DeviceLocation = load_model("geo", "DeviceLocation")
+        Location = load_model("geo", "Location")
+        with transaction.atomic():
+            device = (
+                Device.objects.select_for_update(of=("self",))
+                .select_related("devicelocation__location")
+                .get(pk=self.device.pk)
+            )
+            if (
+                device.is_deactivated()
+                or not self.check_bssid_estimated_location_enabled(
+                    device.organization_id
+                )
+            ):
+                return False
+            device_location = getattr(device, "devicelocation", None)
+            current_location = (
+                device_location.location if device_location is not None else None
+            )
+            if current_location and not current_location.is_estimated:
+                logger.info(
+                    "Non Estimated location already set for %s. "
+                    "BSSID estimated location skipped.",
+                    device.pk,
+                )
+                return False
+            if (
+                not force
+                and device_location
+                and device_location.bssid_estimated
+                and current_location
+                and current_location.is_estimated
+            ):
+                return False
+            existing_location = current_location
+            location_changed = False
+            if existing_location is None and WHOISService.is_valid_public_ip_address(
+                device.last_ip
+            ):
+                existing_location, multiple_locations = self._find_shared_location(
+                    device
+                )
+                if multiple_locations:
+                    send_estimated_location_notification(
+                        device=device, notify_type="estimated_location_error"
+                    )
+                    logger.error(
+                        "Multiple devices with locations found with same "
+                        "last_ip %s. Please resolve the conflict manually.",
+                        device.last_ip,
+                    )
+                    return False
+            notify_type = None
+            if existing_location and not existing_location.is_estimated:
+                if current_location is None:
+                    if device_location is None:
+                        device_location = DeviceLocation(content_object=device)
+                    device_location.location = existing_location
+                    device_location.bssid_estimated = False
+                    device_location.full_clean()
+                    device_location.save()
+                return False
+            if existing_location and existing_location.is_estimated:
+                if existing_location.geometry != coordinates:
+                    existing_location.geometry = coordinates
+                    existing_location.full_clean()
+                    existing_location.save(
+                        update_fields=["geometry"], _set_estimated=True
+                    )
+                    location_changed = True
+                result_location = existing_location
+                if current_location is None or location_changed:
+                    notify_type = "estimated_location_updated"
+            else:
+                defaults = get_location_defaults_from_bssid(device, coordinates)
+                result_location = Location(
+                    **defaults,
+                    organization_id=device.organization_id,
+                    is_estimated=True,
+                )
+                result_location.full_clean()
+                result_location.save(_set_estimated=True)
+                notify_type = "estimated_location_created"
+            if device_location is None:
+                device_location = DeviceLocation(content_object=device)
+            device_location.location = result_location
+            device_location.bssid_estimated = True
+            device_location.full_clean()
+            device_location.save()
+            if notify is None:
+                notify = current_location is None
+            if notify and notify_type:
+                send_estimated_location_notification(
+                    device=device,
+                    notify_type=f"{notify_type}_bssid",
+                    actor=result_location,
+                )
+            return True
+
+    def _find_shared_location(self, device):
+        Device = load_model("config", "Device")
+        devices_with_location = list(
+            Device.objects.only("id", "devicelocation", "devicelocation__location")
+            .select_related("devicelocation__location")
+            .filter(
+                organization_id=device.organization_id,
+                _is_deactivated=False,
+                last_ip=device.last_ip,
+                devicelocation__location__isnull=False,
+            )
+            .exclude(pk=device.pk)[:2]
+        )
+        location_ids = {
+            other.devicelocation.location_id for other in devices_with_location
+        }
+        if len(location_ids) > 1:
+            return None, True
+        if devices_with_location:
+            return devices_with_location[0].devicelocation.location, False
+        return None, False
 
     def update_from_whois(self, ip_address, whois):
         """Create, update, or share an estimated location from WHOIS data."""

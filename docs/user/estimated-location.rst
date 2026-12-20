@@ -9,11 +9,16 @@ Estimated Location
 
     The **Estimated Location** feature is **disabled by default**.
 
-    Before enabling it, the :ref:`WHOIS Lookup feature
-    <controller_setup_whois_lookup>` must be enabled.
+    Before enabling the WHOIS-based flow, the :ref:`WHOIS Lookup feature
+    <controller_setup_whois_lookup>` must be enabled. Then set
+    :ref:`OPENWISP_CONTROLLER_ESTIMATED_LOCATION_ENABLED` to ``True``.
 
-    Then set :ref:`OPENWISP_CONTROLLER_ESTIMATED_LOCATION_ENABLED` to
-    ``True``.
+    The BSSID-based flow is independent from WHOIS and is also **disabled
+    by default**. It requires the :ref:`Google Geolocation API key
+    <openwisp_controller_google_geolocation_api_key>` and can be enabled
+    globally with
+    :ref:`OPENWISP_CONTROLLER_BSSID_ESTIMATED_LOCATION_ENABLED` or per
+    organization.
 
 .. contents:: **Table of contents**:
     :depth: 1
@@ -25,6 +30,11 @@ Overview
 This feature automatically creates or updates a device's location based on
 latitude and longitude information retrieved from the :doc:`whois`
 feature.
+
+When BSSID Estimated Location is also enabled, OpenWISP can instead (or as
+a fallback to WHOIS) use nearby WiFi access points scanned by OpenWrt
+devices to estimate a more precise location. See
+:ref:`bssid_estimated_location` below.
 
 It is very useful for those users who have devices scattered across
 different geographic regions and would like some help to place the devices
@@ -41,6 +51,48 @@ The feature is not useful in the following scenarios:
 
 - Most devices are deployed in one single location.
 - Most devices are mobile (e.g. moving vehicles).
+
+.. _bssid_estimated_location:
+
+BSSID Estimated Location
+------------------------
+
+BSSID Estimated Location is an optional feature, disabled by default and
+independent from WHOIS. It works only with OpenWrt devices which have a
+working OpenWrt device connection, and requires a Google Geolocation API
+key:
+
+1. Set :ref:`OPENWISP_CONTROLLER_GOOGLE_GEOLOCATION_API_KEY
+   <openwisp_controller_google_geolocation_api_key>`.
+2. Optionally set
+   :ref:`OPENWISP_CONTROLLER_BSSID_ESTIMATED_LOCATION_ENABLED
+   <openwisp_controller_bssid_estimated_location_enabled>` to ``True`` to
+   enable it by default for organizations.
+3. Restart the application or containers.
+4. Enable **BSSID Estimated Location Enabled** in the organization
+   geographic settings, or through the organization geo settings REST API.
+
+When enabled, OpenWISP asks the device to scan all enabled radios and
+sends the strongest nearby BSSIDs (between 3 and 10) to the Google
+Geolocation API. SSIDs are never sent to the external provider.
+
+The BSSID scan is performed automatically when a device is created, when
+its ``last_ip`` changes, when its connection starts working, and when
+WHOIS data is refreshed. A device is scanned only once while its automatic
+estimated location remains valid; it can be scanned again when there is
+evidence the device may have moved, such as a WHOIS update.
+
+If only BSSID Estimated Location is enabled, BSSID geolocation runs by
+itself. If both BSSID and WHOIS Estimated Location are enabled, BSSID is
+tried first and WHOIS is used as a fallback when BSSID scanning or the
+external request fails. Devices sharing the same public ``last_ip`` keep
+sharing the same estimated location, and a successful BSSID scan updates
+that shared location. Manually set locations are never overwritten.
+
+Failures are retried up to 10 times with exponential backoff. When BSSID
+geolocation refines an estimated location that was already created (for
+example by WHOIS), the improvement is applied without sending a duplicate
+notification.
 
 Visibility of Estimated Status
 ------------------------------

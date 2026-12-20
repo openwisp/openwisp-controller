@@ -17,13 +17,16 @@ from swapper import load_model
 
 from openwisp_controller.config.whois.handlers import connect_whois_handlers
 from openwisp_controller.config.whois.tests.utils import WHOISTransactionMixin
+from openwisp_controller.connection.connectors.exceptions import WifiScanError
 
 from ....tests.utils import LOCAL_MEMORY_CACHE, TestAdminMixin
 from ... import estimated_location
+from ... import settings as geo_settings
 from ...tests.utils import TestGeoMixin
+from .. import bssid as bssid_module
 from ..handlers import register_estimated_location_notification_types
 from ..service import EstimatedLocationService, config_app_settings
-from ..tasks import manage_estimated_locations
+from ..tasks import manage_bssid_estimated_location, manage_estimated_locations
 from ..utils import MESSAGE_MAP, send_estimated_location_notification
 from .utils import TestEstimatedLocationMixin
 
@@ -35,6 +38,7 @@ WHOISInfo = load_model("config", "WHOISInfo")
 Notification = load_model("openwisp_notifications", "Notification")
 OrganizationConfigSettings = load_model("config", "OrganizationConfigSettings")
 OrganizationGeoSettings = load_model("geo", "OrganizationGeoSettings")
+Command = load_model("connection", "Command")
 
 
 def _notification_qs():
@@ -1423,3 +1427,389 @@ class TestEstimatedLocationCache(TestEstimatedLocationMixin, TestGeoMixin, TestC
             # Delete should also invalidate cache
             org.geo_settings.delete()
             mocked_delete.assert_called_with(cache_key)
+
+
+@override_settings(CACHES=LOCAL_MEMORY_CACHE)
+class TestBSSIDEstimatedLocation(TestEstimatedLocationMixin, TestGeoMixin, TestCase):
+    location_model = Location
+    object_location_model = DeviceLocation
+
+    def setUp(self):
+        cache.clear()
+        super().setUp()
+        self.admin = self._get_admin()
+        with contextlib.suppress(ImproperlyConfigured):
+            unregister_notification_type("estimated_location_info")
+        with mock.patch.object(config_app_settings, "WHOIS_CONFIGURED", True):
+            register_estimated_location_notification_types()
+        self.org = self._get_org()
+        self.api_key = mock.patch.object(
+            geo_settings, "GOOGLE_GEOLOCATION_API_KEY", "test-key"
+        )
+        self.api_key.start()
+        self.addCleanup(self.api_key.stop)
+        self.org.geo_settings.estimated_location_enabled = False
+        self.org.geo_settings.bssid_estimated_location_enabled = True
+        self.org.geo_settings.save()
+        cache.clear()
+
+    def test_organization_setting_requires_google_api_key(self):
+        self.org.geo_settings.bssid_estimated_location_enabled = True
+        with mock.patch.object(geo_settings, "GOOGLE_GEOLOCATION_API_KEY", ""):
+            with self.assertRaises(ValidationError) as context_manager:
+                self.org.geo_settings.full_clean()
+        self.assertIn(
+            "bssid_estimated_location_enabled",
+            context_manager.exception.message_dict,
+        )
+        self.org.geo_settings.full_clean()
+
+    @mock.patch("openwisp_controller.geo.estimated_location.utils.notify.send")
+    @mock.patch(
+        "openwisp_controller.geo.estimated_location.tasks.geolocate_access_points"
+    )
+    @mock.patch(
+        "openwisp_controller.geo.estimated_location.tasks.scan_bssid_access_points"
+    )
+    def test_task_creates_estimated_location_without_command_history(
+        self, mocked_scan, mocked_geolocate, mocked_notify
+    ):
+        mocked_scan.return_value = [
+            {"bssid": "AA:BB:CC:DD:EE:01", "signal": -45, "channel": 6},
+            {"bssid": "AA:BB:CC:DD:EE:02", "signal": -50, "channel": 36},
+            {"bssid": "AA:BB:CC:DD:EE:03", "signal": -60, "channel": 40},
+        ]
+        mocked_geolocate.return_value = Point(12.5, 45.5, srid=4326)
+        device = self._create_device(
+            name="bssid-device",
+            mac_address="00:11:22:33:44:55",
+            last_ip="10.0.0.10",
+        )
+
+        with self.captureOnCommitCallbacks(execute=True):
+            manage_bssid_estimated_location(device.pk)
+
+        device_location = DeviceLocation.objects.get(content_object=device)
+        location = device_location.location
+        self.assertTrue(location.is_estimated)
+        self.assertEqual(location.geometry, Point(12.5, 45.5, srid=4326))
+        self.assertEqual(location.name, "Estimated Location: bssid-device")
+        self.assertTrue(device_location.bssid_estimated)
+        self.assertEqual(Command.objects.count(), 0)
+        mocked_notify.assert_called_once()
+        notification = mocked_notify.call_args.kwargs
+        self.assertEqual(notification["type"], "estimated_location_info")
+        self.assertEqual(notification["level"], "info")
+        self.assertIn("Estimated location", notification["message"])
+        self.assertIn("estimated automatically", notification["description"])
+
+    @mock.patch(
+        "openwisp_controller.geo.estimated_location.tasks.scan_bssid_access_points"
+    )
+    def test_task_skips_when_feature_disabled_or_missing_key(self, mocked_scan):
+        device = self._create_device(
+            name="disabled-device",
+            mac_address="00:11:22:33:44:66",
+            last_ip="10.0.0.11",
+        )
+        with self.subTest("Disabled for organization"):
+            self.org.geo_settings.bssid_estimated_location_enabled = False
+            self.org.geo_settings.save()
+            manage_bssid_estimated_location(device.pk)
+            mocked_scan.assert_not_called()
+        with self.subTest("Missing Google API key"):
+            self.org.geo_settings.bssid_estimated_location_enabled = True
+            self.org.geo_settings.save()
+            with mock.patch.object(geo_settings, "GOOGLE_GEOLOCATION_API_KEY", ""):
+                manage_bssid_estimated_location(device.pk)
+            mocked_scan.assert_not_called()
+        self.assertFalse(DeviceLocation.objects.filter(content_object=device).exists())
+
+    @mock.patch(
+        "openwisp_controller.geo.estimated_location.tasks.scan_bssid_access_points"
+    )
+    def test_task_skips_deactivated_device_and_manual_location(self, mocked_scan):
+        with self.subTest("Deactivated device"):
+            device = self._create_device(
+                name="deactivated-device",
+                mac_address="00:11:22:33:44:77",
+                last_ip="10.0.0.12",
+            )
+            device.deactivate()
+            manage_bssid_estimated_location(device.pk)
+            mocked_scan.assert_not_called()
+        with self.subTest("Manually set location"):
+            device = self._create_device(
+                name="manual-device",
+                mac_address="00:11:22:33:44:88",
+                last_ip="10.0.0.13",
+            )
+            manual_point = Point(1, 2, srid=4326)
+            location = self._create_location(
+                name="Manual location",
+                organization=self.org,
+                geometry=manual_point,
+            )
+            self._create_object_location(content_object=device, location=location)
+            manage_bssid_estimated_location(device.pk)
+            mocked_scan.assert_not_called()
+            location.refresh_from_db()
+            self.assertEqual(location.geometry, manual_point)
+            self.assertFalse(location.is_estimated)
+
+    @mock.patch(
+        "openwisp_controller.geo.estimated_location.tasks.geolocate_access_points"
+    )
+    @mock.patch(
+        "openwisp_controller.geo.estimated_location.tasks.scan_bssid_access_points"
+    )
+    def test_task_exits_with_too_few_access_points(self, mocked_scan, mocked_geolocate):
+        mocked_scan.return_value = [
+            {"bssid": "AA:BB:CC:DD:EE:01", "signal": -45},
+            {"bssid": "AA:BB:CC:DD:EE:02", "signal": -50},
+        ]
+        mocked_geolocate.return_value = None
+        device = self._create_device(
+            name="few-bssids-device",
+            mac_address="00:11:22:33:44:99",
+            last_ip="10.0.0.14",
+        )
+        manage_bssid_estimated_location(device.pk)
+        self.assertFalse(DeviceLocation.objects.filter(content_object=device).exists())
+
+    @mock.patch.object(manage_bssid_estimated_location, "retry")
+    @mock.patch(
+        "openwisp_controller.geo.estimated_location.tasks.scan_bssid_access_points"
+    )
+    def test_task_retries_scan_failures_up_to_ten_times(
+        self, mocked_scan, mocked_retry
+    ):
+        mocked_scan.side_effect = WifiScanError("scan failed")
+        mocked_retry.side_effect = WifiScanError("retry")
+        device = self._create_device(
+            name="retry-device",
+            mac_address="00:11:22:33:44:aa",
+            last_ip="10.0.0.15",
+        )
+        with self.assertRaises(WifiScanError):
+            manage_bssid_estimated_location(device.pk)
+        mocked_retry.assert_called_once()
+        self.assertIsInstance(mocked_retry.call_args.kwargs["exc"], WifiScanError)
+        self.assertEqual(mocked_retry.call_args.kwargs["countdown"], 60)
+        self.assertEqual(manage_bssid_estimated_location.max_retries, 10)
+
+    @mock.patch("openwisp_controller.geo.estimated_location.utils.notify.send")
+    @mock.patch(
+        "openwisp_controller.geo.estimated_location.tasks.geolocate_access_points"
+    )
+    @mock.patch(
+        "openwisp_controller.geo.estimated_location.tasks.scan_bssid_access_points"
+    )
+    def test_bssid_improves_shared_estimated_location(
+        self, mocked_scan, mocked_geolocate, mocked_notify
+    ):
+        mocked_scan.return_value = [
+            {"bssid": "AA:BB:CC:DD:EE:01", "signal": -45, "channel": 6},
+            {"bssid": "AA:BB:CC:DD:EE:02", "signal": -50, "channel": 36},
+            {"bssid": "AA:BB:CC:DD:EE:03", "signal": -60, "channel": 40},
+        ]
+        new_point = Point(11.1, 46.2, srid=4326)
+        mocked_geolocate.return_value = new_point
+        device1 = self._create_device(
+            name="shared-device-1",
+            mac_address="00:11:22:33:44:bb",
+            last_ip="172.217.22.14",
+        )
+        device2 = self._create_device(
+            name="shared-device-2",
+            mac_address="00:11:22:33:44:cc",
+            last_ip="172.217.22.14",
+        )
+        shared_location = self._create_location(
+            name="Shared estimated location",
+            organization=self.org,
+            geometry=Point(1, 2, srid=4326),
+            is_estimated=True,
+        )
+        self._create_object_location(content_object=device1, location=shared_location)
+        self._create_object_location(content_object=device2, location=shared_location)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            manage_bssid_estimated_location(device1.pk)
+
+        shared_location.refresh_from_db()
+        self.assertEqual(shared_location.geometry, new_point)
+        self.assertEqual(Location.objects.count(), 1)
+        self.assertEqual(device2.devicelocation.location_id, shared_location.pk)
+        mocked_notify.assert_not_called()
+
+    @mock.patch("openwisp_controller.geo.estimated_location.utils.notify.send")
+    @mock.patch.object(EstimatedLocationService, "update_from_whois", autospec=True)
+    @mock.patch(
+        "openwisp_controller.geo.estimated_location.tasks.geolocate_access_points"
+    )
+    @mock.patch(
+        "openwisp_controller.geo.estimated_location.tasks.scan_bssid_access_points"
+    )
+    @mock.patch.object(config_app_settings, "WHOIS_CONFIGURED", True)
+    def test_whois_flow_uses_bssid_first_when_both_enabled(
+        self,
+        mocked_scan,
+        mocked_geolocate,
+        mocked_whois_update,
+        mocked_notify,
+    ):
+        self.org.geo_settings.estimated_location_enabled = True
+        self.org.geo_settings.save()
+        whois = self._create_whois_info(
+            ip_address="172.217.22.15", coordinates=Point(2, 3, srid=4326)
+        )
+        device = self._create_device(
+            name="both-features-device",
+            mac_address="00:11:22:33:44:dd",
+            last_ip=whois.ip_address,
+        )
+        mocked_scan.return_value = [
+            {"bssid": "AA:BB:CC:DD:EE:01", "signal": -45, "channel": 6},
+            {"bssid": "AA:BB:CC:DD:EE:02", "signal": -50, "channel": 36},
+            {"bssid": "AA:BB:CC:DD:EE:03", "signal": -60, "channel": 40},
+        ]
+        bssid_point = Point(12, 45, srid=4326)
+        mocked_geolocate.return_value = bssid_point
+        with self.captureOnCommitCallbacks(execute=True):
+            manage_estimated_locations(device.pk, device.last_ip)
+        location = device.devicelocation.location
+        self.assertEqual(location.geometry, bssid_point)
+        self.assertTrue(device.devicelocation.bssid_estimated)
+        mocked_notify.assert_called_once()
+        mocked_whois_update.assert_not_called()
+
+    @mock.patch.object(config_app_settings, "WHOIS_CONFIGURED", True)
+    @mock.patch(
+        "openwisp_controller.geo.estimated_location.tasks.scan_bssid_access_points"
+    )
+    def test_whois_fallback_keeps_geoip_location_and_sharing(self, mocked_scan):
+        self.org.geo_settings.estimated_location_enabled = True
+        self.org.geo_settings.save()
+        mocked_scan.return_value = []
+        whois = self._create_whois_info(
+            ip_address="172.217.22.16", coordinates=Point(2, 3, srid=4326)
+        )
+        device1 = self._create_device(
+            name="fallback-device-1",
+            mac_address="00:11:22:33:44:ee",
+            last_ip=whois.ip_address,
+        )
+        device2 = self._create_device(
+            name="fallback-device-2",
+            mac_address="00:11:22:33:44:ff",
+            last_ip=whois.ip_address,
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            manage_estimated_locations(device1.pk, device1.last_ip)
+        location = device1.devicelocation.location
+        self.assertEqual(location.geometry, Point(2, 3, srid=4326))
+        self.assertFalse(device1.devicelocation.bssid_estimated)
+        with self.captureOnCommitCallbacks(execute=True):
+            manage_estimated_locations(device2.pk, device2.last_ip)
+        self.assertEqual(
+            device2.devicelocation.location_id, device1.devicelocation.location_id
+        )
+
+    @mock.patch.object(EstimatedLocationService, "trigger_bssid_location_task")
+    def test_device_creation_triggers_bssid_task(self, mocked_trigger):
+        device = self._create_device(
+            name="trigger-device",
+            mac_address="00:11:22:33:44:ab",
+            last_ip="10.0.0.16",
+        )
+        mocked_trigger.assert_called_once_with(notify=True)
+        mocked_trigger.reset_mock()
+        device.last_ip = "10.0.0.17"
+        device.save()
+        mocked_trigger.assert_called_once_with(notify=True)
+
+
+class TestBSSIDGeolocationHelpers(TestCase):
+    def test_global_bssid_setting_requires_google_api_key(self):
+        with override_settings(
+            OPENWISP_CONTROLLER_BSSID_ESTIMATED_LOCATION_ENABLED=True,
+            OPENWISP_CONTROLLER_GOOGLE_GEOLOCATION_API_KEY="",
+        ):
+            with self.assertRaises(ImproperlyConfigured):
+                importlib.reload(geo_settings)
+        importlib.reload(geo_settings)
+
+    def test_google_request_payload_and_response(self):
+        access_points = [
+            {"bssid": "AA:BB:CC:DD:EE:01", "signal": -45, "channel": 6},
+            {"bssid": "AA:BB:CC:DD:EE:02", "signal": -50, "channel": 36},
+            {"bssid": "AA:BB:CC:DD:EE:03", "signal": -60},
+        ]
+        response = mock.MagicMock()
+        response.json.return_value = {
+            "location": {"lat": 45.5, "lng": 12.5},
+            "accuracy": 25,
+        }
+        with (
+            mock.patch.object(geo_settings, "GOOGLE_GEOLOCATION_API_KEY", "test-key"),
+            mock.patch.object(
+                bssid_module, "retryable_request", return_value=response
+            ) as mocked_request,
+        ):
+            coordinates = bssid_module.geolocate_access_points(access_points)
+        self.assertEqual(coordinates, Point(12.5, 45.5, srid=4326))
+        response.raise_for_status.assert_called_once_with()
+        request_kwargs = mocked_request.call_args.kwargs
+        self.assertEqual(request_kwargs["url"], bssid_module.GOOGLE_GEOLOCATION_URL)
+        self.assertEqual(request_kwargs["params"], {"key": "test-key"})
+        self.assertEqual(request_kwargs["max_retries"], 10)
+        self.assertEqual(request_kwargs["backoff_factor"], 1)
+        self.assertFalse(request_kwargs["json"]["considerIp"])
+        self.assertEqual(
+            request_kwargs["json"]["wifiAccessPoints"],
+            [
+                {
+                    "macAddress": "AA:BB:CC:DD:EE:01",
+                    "signalStrength": -45,
+                    "channel": 6,
+                },
+                {
+                    "macAddress": "AA:BB:CC:DD:EE:02",
+                    "signalStrength": -50,
+                    "channel": 36,
+                },
+                {"macAddress": "AA:BB:CC:DD:EE:03", "signalStrength": -60},
+            ],
+        )
+        self.assertNotIn("ssid", str(request_kwargs["json"]).lower())
+
+    def test_google_request_skipped_with_too_few_access_points(self):
+        with mock.patch.object(bssid_module, "retryable_request") as mocked_request:
+            result = bssid_module.geolocate_access_points(
+                [
+                    {"bssid": "AA:BB:CC:DD:EE:01"},
+                    {"bssid": "AA:BB:CC:DD:EE:02"},
+                ]
+            )
+        self.assertIsNone(result)
+        mocked_request.assert_not_called()
+
+    def test_scan_disconnects_after_scanning(self):
+        device = mock.MagicMock(pk="device-pk")
+        connection = mock.MagicMock()
+        connection.connector_instance.supports_bssid_scan = True
+        connection.connector_instance.scan_bssids.return_value = [
+            {"bssid": "AA:BB:CC:DD:EE:01", "signal": -45},
+            {"bssid": "AA:BB:CC:DD:EE:02", "signal": -50},
+            {"bssid": "AA:BB:CC:DD:EE:03", "signal": -60},
+        ]
+        with mock.patch.object(
+            bssid_module, "get_openwrt_connection", return_value=connection
+        ):
+            results = bssid_module.scan_bssid_access_points(device)
+        self.assertEqual(len(results), 3)
+        connection.connector_instance.scan_bssids.assert_called_once_with(
+            max_results=bssid_module.MAX_BSSIDS
+        )
+        connection.disconnect.assert_called_once_with()

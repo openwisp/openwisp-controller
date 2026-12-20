@@ -113,13 +113,13 @@ class LocationAdmin(MultitenantAdminMixin, AbstractLocationAdmin):
     # making it unsuitable as per current testing setup.
     def get_list_display(self, request):
         list_display = list(super().get_list_display(request))  # makes a copy
-        if config_app_settings.WHOIS_CONFIGURED:
+        if EstimatedLocationService.is_estimated_location_configured():
             list_display.insert(list_display.index("created"), "is_estimated")
         return list_display
 
     def get_list_filter(self, request):
         list_filter = list(super().get_list_filter(request))  # makes a copy
-        if config_app_settings.WHOIS_CONFIGURED:
+        if EstimatedLocationService.is_estimated_location_configured():
             list_filter.append("is_estimated")
         return list_filter
 
@@ -187,11 +187,11 @@ class DeviceLocationFilter(admin.SimpleListFilter):
 
     def __init__(self, request, params, model, model_admin):
         super().__init__(request, params, model, model_admin)
-        if config_app_settings.WHOIS_CONFIGURED:
+        if EstimatedLocationService.is_estimated_location_configured():
             self.title = _("geographic position")
 
     def lookups(self, request, model_admin):
-        if config_app_settings.WHOIS_CONFIGURED:
+        if EstimatedLocationService.is_estimated_location_configured():
             return (
                 ("outdoor", _("Outdoor")),
                 ("indoor", _("Indoor")),
@@ -207,7 +207,7 @@ class DeviceLocationFilter(admin.SimpleListFilter):
         value = self.value()
         if not value:
             return queryset
-        if config_app_settings.WHOIS_CONFIGURED:
+        if EstimatedLocationService.is_estimated_location_configured():
             if value == "estimated":
                 return queryset.filter(devicelocation__location__is_estimated=True)
             elif value in ("indoor", "outdoor"):
@@ -234,6 +234,13 @@ class GeoSettingsInline(admin.StackedInline):
             and "estimated_location_enabled" not in fields
         ):
             fields = ["estimated_location_enabled"] + fields
+        # If the geolocation API key is NOT configured, make the BSSID
+        # estimated location field readonly as well.
+        if (
+            not EstimatedLocationService.is_bssid_estimated_location_configured()
+            and "bssid_estimated_location_enabled" not in fields
+        ):
+            fields = ["bssid_estimated_location_enabled"] + fields
         return fields
 
 

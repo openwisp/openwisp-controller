@@ -300,7 +300,10 @@ class AbstractDeviceConnection(ConnectorMixin, TimeStampedEditableModel):
 
     @classmethod
     def get_working_connection(
-        cls, device, connector="openwisp_controller.connection.connectors.ssh.Ssh"
+        cls,
+        device,
+        connector="openwisp_controller.connection.connectors.ssh.Ssh",
+        update_strategy=None,
     ):
         # Deactivated devices are not filtered out here on purpose: a device that
         # is still "deactivating" needs one last connection so the cleared
@@ -312,6 +315,8 @@ class AbstractDeviceConnection(ConnectorMixin, TimeStampedEditableModel):
             enabled=True,
             credentials__connector=connector,
         ).order_by("-is_working")
+        if update_strategy:
+            qs = qs.filter(update_strategy=update_strategy)
         # NoWorkingDeviceConnectionError.connection will be
         # equal to None if the device has no DeviceConnection.
         device_conn = None
