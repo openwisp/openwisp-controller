@@ -228,12 +228,8 @@ class EstimatedLocationService:
                 return False
             existing_location = current_location
             location_changed = False
-            if existing_location is None and WHOISService.is_valid_public_ip_address(
-                device.last_ip
-            ):
-                existing_location, multiple_locations = self._find_shared_location(
-                    device
-                )
+            if WHOISService.is_valid_public_ip_address(device.last_ip):
+                shared_location, multiple_locations = self._find_shared_location(device)
                 if multiple_locations:
                     send_estimated_location_notification(
                         device=device, notify_type="estimated_location_error"
@@ -244,6 +240,8 @@ class EstimatedLocationService:
                         device.last_ip,
                     )
                     return False
+                if shared_location is not None:
+                    existing_location = shared_location
             notify_type = None
             if existing_location and not existing_location.is_estimated:
                 if current_location is None:
@@ -281,6 +279,16 @@ class EstimatedLocationService:
             device_location.bssid_estimated = True
             device_location.full_clean()
             device_location.save()
+            if (
+                current_location is not None
+                and current_location.pk != result_location.pk
+                and not Device.objects.filter(
+                    devicelocation__location_id=current_location.pk
+                )
+                .exclude(pk=device.pk)
+                .exists()
+            ):
+                current_location.delete()
             if notify is None:
                 notify = current_location is None
             if notify and notify_type:

@@ -1,5 +1,7 @@
 import logging
+import socket
 
+import paramiko
 from celery import current_app, shared_task
 from django.db import transaction
 from swapper import load_model
@@ -22,6 +24,10 @@ BSSID_SCAN_ERRORS = (
     CommandTimeoutException,
     NoWorkingDeviceConnectionError,
     WifiScanError,
+    OSError,
+    socket.timeout,
+    paramiko.SSHException,
+    EOFError,
 )
 BSSID_MAX_RETRIES = 10
 
@@ -29,12 +35,17 @@ BSSID_MAX_RETRIES = 10
 # Keep estimated-location decisions in EstimatedLocationService.
 
 
-def _schedule_bssid_retry(device_pk):
+def _schedule_bssid_retry(device_pk, force=False, notify=True, retry_count=1):
     try:
         current_app.send_task(
             "bssid_estimated_location_task",
-            kwargs={"device_pk": device_pk},
-            countdown=60,
+            kwargs={
+                "device_pk": device_pk,
+                "force": force,
+                "notify": notify,
+                "retry_count": retry_count,
+            },
+            countdown=60 * (2 ** (retry_count - 1)),
         )
     except Exception as error:
         logger.error(
@@ -117,7 +128,12 @@ def manage_estimated_locations(device_pk, ip_address, force_bssid=False):
                     logger.warning(
                         "BSSID scan failed for device %s: %s", device.pk, error
                     )
-                    _schedule_bssid_retry(device.pk)
+                    _schedule_bssid_retry(
+                        device.pk,
+                        force=force_bssid,
+                        notify=True,
+                        retry_count=1,
+                    )
                     coordinates = None
                 else:
                     if coordinates:
@@ -162,7 +178,9 @@ def manage_estimated_locations(device_pk, ip_address, force_bssid=False):
     name="bssid_estimated_location_task",
     max_retries=BSSID_MAX_RETRIES,
 )
-def manage_bssid_estimated_location(self, device_pk, notify=None, force=False):
+def manage_bssid_estimated_location(
+    self, device_pk, notify=None, force=False, retry_count=0
+):
     """Update a device's estimated location using nearby BSSIDs."""
     Device = load_model("config", "Device")
     device = (
@@ -187,12 +205,13 @@ def manage_bssid_estimated_location(self, device_pk, notify=None, force=False):
         try:
             coordinates = _scan_and_geolocate(device)
         except BSSID_SCAN_ERRORS as error:
-            if self.request.retries < self.max_retries:
-                raise self.retry(exc=error, countdown=60 * (2**self.request.retries))
+            retry_index = retry_count + self.request.retries
+            if retry_index < self.max_retries:
+                raise self.retry(exc=error, countdown=60 * (2**retry_index))
             logger.error(
                 "BSSID scan failed for device %s after %s retries: %s",
                 device.pk,
-                self.max_retries,
+                retry_index,
                 error,
             )
             return

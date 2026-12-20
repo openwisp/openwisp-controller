@@ -111,6 +111,6 @@ def is_working_changed_handler(sender, instance, is_working, **kwargs):
         return
     if is_bssid_scan_in_progress(device.pk):
         return
-    if service.should_defer_to_whois() or not service.should_attempt_bssid():
+    if not service.should_attempt_bssid():
         return
     service.trigger_bssid_location_task()

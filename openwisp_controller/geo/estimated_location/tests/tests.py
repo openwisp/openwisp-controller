@@ -1,6 +1,8 @@
 import contextlib
 import importlib
+import socket
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest import mock
 from uuid import uuid4
 
@@ -24,7 +26,10 @@ from ... import estimated_location
 from ... import settings as geo_settings
 from ...tests.utils import TestGeoMixin
 from .. import bssid as bssid_module
-from ..handlers import register_estimated_location_notification_types
+from ..handlers import (
+    is_working_changed_handler,
+    register_estimated_location_notification_types,
+)
 from ..service import EstimatedLocationService, config_app_settings
 from ..tasks import manage_bssid_estimated_location, manage_estimated_locations
 from ..utils import MESSAGE_MAP, send_estimated_location_notification
@@ -1728,6 +1733,113 @@ class TestBSSIDEstimatedLocation(TestEstimatedLocationMixin, TestGeoMixin, TestC
         device.last_ip = "10.0.0.17"
         device.save()
         mocked_trigger.assert_called_once_with(notify=True)
+
+    @mock.patch.object(config_app_settings, "WHOIS_CONFIGURED", True)
+    def test_connection_working_triggers_bssid_when_whois_enabled(self):
+        with mock.patch.object(
+            EstimatedLocationService, "trigger_bssid_location_task"
+        ) as mocked_trigger:
+            device = self._create_device(
+                name="working-connection-device",
+                mac_address="00:11:22:33:44:bc",
+                last_ip="172.217.22.17",
+            )
+            mocked_trigger.reset_mock()
+            service = EstimatedLocationService(device)
+            self.assertTrue(service.should_defer_to_whois())
+            is_working_changed_handler(
+                None,
+                instance=SimpleNamespace(device=device),
+                is_working=True,
+            )
+            mocked_trigger.assert_called_once_with()
+
+    @mock.patch(
+        "openwisp_controller.geo.estimated_location.tasks.current_app.send_task"
+    )
+    @mock.patch(
+        "openwisp_controller.geo.estimated_location.tasks.scan_bssid_access_points"
+    )
+    def test_forced_bssid_retry_preserves_force(self, mocked_scan, mocked_send):
+        self.org.geo_settings.estimated_location_enabled = False
+        self.org.geo_settings.save()
+        device = self._create_device(
+            name="forced-retry-device",
+            mac_address="00:11:22:33:44:bd",
+            last_ip="172.217.22.18",
+        )
+        location = self._create_location(
+            name="Existing estimated location",
+            organization=self.org,
+            geometry=Point(1, 2, srid=4326),
+            is_estimated=True,
+        )
+        self._create_object_location(content_object=device, location=location)
+        DeviceLocation.objects.filter(content_object=device).update(
+            bssid_estimated=True
+        )
+        mocked_scan.side_effect = WifiScanError("scan failed")
+        manage_estimated_locations(device.pk, device.last_ip, force_bssid=True)
+        mocked_send.assert_called_once()
+        kwargs = mocked_send.call_args.kwargs
+        self.assertEqual(kwargs["kwargs"]["force"], True)
+        self.assertEqual(kwargs["kwargs"]["retry_count"], 1)
+        self.assertEqual(kwargs["countdown"], 60)
+
+    @mock.patch.object(manage_bssid_estimated_location, "retry")
+    @mock.patch(
+        "openwisp_controller.geo.estimated_location.tasks.scan_bssid_access_points"
+    )
+    def test_transport_error_is_retried(self, mocked_scan, mocked_retry):
+        mocked_scan.side_effect = socket.timeout("ssh read timed out")
+        mocked_retry.side_effect = socket.timeout("retry")
+        device = self._create_device(
+            name="transport-error-device",
+            mac_address="00:11:22:33:44:be",
+            last_ip="10.0.0.18",
+        )
+        with self.assertRaises(socket.timeout):
+            manage_bssid_estimated_location(device.pk)
+        mocked_retry.assert_called_once()
+        self.assertIsInstance(mocked_retry.call_args.kwargs["exc"], socket.timeout)
+
+    def test_bssid_joins_shared_location_after_ip_change(self):
+        shared_ip = "172.217.22.19"
+        device1 = self._create_device(
+            name="shared-bssid-device-1",
+            mac_address="00:11:22:33:44:bf",
+            last_ip=shared_ip,
+        )
+        device2 = self._create_device(
+            name="shared-bssid-device-2",
+            mac_address="00:11:22:33:44:c0",
+            last_ip="172.217.22.20",
+        )
+        shared_location = self._create_location(
+            name="Shared BSSID location",
+            organization=self.org,
+            geometry=Point(7, 8, srid=4326),
+            is_estimated=True,
+        )
+        old_location = self._create_location(
+            name="Old BSSID location",
+            organization=self.org,
+            geometry=Point(3, 4, srid=4326),
+            is_estimated=True,
+        )
+        self._create_object_location(content_object=device1, location=shared_location)
+        self._create_object_location(content_object=device2, location=old_location)
+        DeviceLocation.objects.filter(content_object__in=[device1, device2]).update(
+            bssid_estimated=True
+        )
+        device2.last_ip = shared_ip
+        device2.save()
+        EstimatedLocationService(device2).update_from_bssid(
+            Point(7, 8, srid=4326), notify=False, force=True
+        )
+        device2.refresh_from_db()
+        self.assertEqual(device2.devicelocation.location_id, shared_location.pk)
+        self.assertFalse(Location.objects.filter(pk=old_location.pk).exists())
 
 
 class TestBSSIDGeolocationHelpers(TestCase):

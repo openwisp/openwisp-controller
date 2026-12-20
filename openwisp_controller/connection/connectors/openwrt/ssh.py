@@ -4,7 +4,7 @@ from shlex import quote
 
 from packaging import version
 
-from ..exceptions import WifiScanError
+from ..exceptions import CommandFailedException, CommandTimeoutException, WifiScanError
 from ..ssh import Ssh
 
 logger = logging.getLogger(__name__)
@@ -107,7 +107,11 @@ class OpenWrt(Ssh):
                 results = self._run_json_command(
                     f"ubus call iwinfo scan {quote(payload)}"
                 )
-            except WifiScanError as error:
+            except (
+                WifiScanError,
+                CommandFailedException,
+                CommandTimeoutException,
+            ) as error:
                 scan_errors.append(error)
                 continue
             access_points.extend(self._parse_scan_results(results))
