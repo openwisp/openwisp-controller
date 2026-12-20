@@ -20,6 +20,7 @@ from swapper import load_model
 from openwisp_controller.config.whois.handlers import connect_whois_handlers
 from openwisp_controller.config.whois.tests.utils import WHOISTransactionMixin
 from openwisp_controller.connection.connectors.exceptions import WifiScanError
+from openwisp_controller.connection.exceptions import NoWorkingDeviceConnectionError
 
 from ....tests.utils import LOCAL_MEMORY_CACHE, TestAdminMixin
 from ... import estimated_location
@@ -31,7 +32,11 @@ from ..handlers import (
     register_estimated_location_notification_types,
 )
 from ..service import EstimatedLocationService, config_app_settings
-from ..tasks import manage_bssid_estimated_location, manage_estimated_locations
+from ..tasks import (
+    BSSID_MAX_RETRIES,
+    manage_bssid_estimated_location,
+    manage_estimated_locations,
+)
 from ..utils import MESSAGE_MAP, send_estimated_location_notification
 from .utils import TestEstimatedLocationMixin
 
@@ -1803,6 +1808,20 @@ class TestBSSIDEstimatedLocation(TestEstimatedLocationMixin, TestGeoMixin, TestC
         mocked_retry.assert_called_once()
         self.assertIsInstance(mocked_retry.call_args.kwargs["exc"], socket.timeout)
 
+    @mock.patch.object(manage_bssid_estimated_location, "retry")
+    @mock.patch(
+        "openwisp_controller.geo.estimated_location.tasks.scan_bssid_access_points"
+    )
+    def test_task_stops_when_retry_budget_is_exhausted(self, mocked_scan, mocked_retry):
+        mocked_scan.side_effect = WifiScanError("scan failed")
+        device = self._create_device(
+            name="exhausted-retry-device",
+            mac_address="00:11:22:33:44:c1",
+            last_ip="10.0.0.19",
+        )
+        manage_bssid_estimated_location(device.pk, retry_count=BSSID_MAX_RETRIES)
+        mocked_retry.assert_not_called()
+
     def test_bssid_joins_shared_location_after_ip_change(self):
         shared_ip = "172.217.22.19"
         device1 = self._create_device(
@@ -1925,3 +1944,46 @@ class TestBSSIDGeolocationHelpers(TestCase):
             max_results=bssid_module.MAX_BSSIDS
         )
         connection.disconnect.assert_called_once_with()
+
+    @mock.patch.object(bssid_module, "get_openwrt_update_strategy", return_value=None)
+    def test_get_openwrt_connection_none_without_strategy(self, mocked_strategy):
+        device = mock.MagicMock(pk="device-pk")
+        self.assertIsNone(bssid_module.get_openwrt_connection(device))
+
+    @mock.patch.object(bssid_module, "load_model")
+    @mock.patch.object(
+        bssid_module, "get_openwrt_update_strategy", return_value="strategy"
+    )
+    def test_get_openwrt_connection_returns_working_connection(
+        self, mocked_strategy, mocked_load
+    ):
+        device = mock.MagicMock(pk="device-pk")
+        connection = object()
+        DeviceConnection = mock.Mock()
+        DeviceConnection.get_working_connection.return_value = connection
+        mocked_load.return_value = DeviceConnection
+        result = bssid_module.get_openwrt_connection(device)
+        self.assertIs(result, connection)
+        DeviceConnection.get_working_connection.assert_called_once_with(
+            device, update_strategy="strategy"
+        )
+
+    @mock.patch.object(bssid_module, "load_model")
+    @mock.patch.object(
+        bssid_module, "get_openwrt_update_strategy", return_value="strategy"
+    )
+    def test_get_openwrt_connection_handles_no_connection_error(
+        self, mocked_strategy, mocked_load
+    ):
+        device = mock.MagicMock(pk="device-pk")
+        DeviceConnection = mock.Mock()
+        DeviceConnection.get_working_connection.side_effect = (
+            NoWorkingDeviceConnectionError(None)
+        )
+        mocked_load.return_value = DeviceConnection
+        self.assertIsNone(bssid_module.get_openwrt_connection(device))
+        DeviceConnection.get_working_connection.side_effect = (
+            NoWorkingDeviceConnectionError(object())
+        )
+        with self.assertRaises(NoWorkingDeviceConnectionError):
+            bssid_module.get_openwrt_connection(device)
