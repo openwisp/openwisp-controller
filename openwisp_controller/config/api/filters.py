@@ -143,41 +143,60 @@ class DeviceListFilter(BaseConfigAPIFilter):
         lookup_expr="lt",
     )
 
-    def filter_ip_address(self, queryset, name, value):
+    def _filter_by_ipam(
+        self,
+        queryset,
+        name,
+        value,
+        ipam_queryset,
+        parser,
+        field,
+        org_field,
+        error_message,
+        conditions_getter,
+    ):
+        """Filter devices via an org-scoped IPAM queryset for IP or subnet lookups."""
         try:
-            ip_qs = filter_ipam_queryset(
-                IpAddress.objects.all(),
+            filtered_qs = filter_ipam_queryset(
+                ipam_queryset,
                 value=value,
-                parser=ip_address,
-                field="ip_address",
+                parser=parser,
+                field=field,
                 request=self.request,
-                org_field="subnet__organization",
+                org_field=org_field,
             )
         except ValueError:
-            raise ValidationError(
-                {"ip_address": _("Enter a valid IP address or UUID.")}
-            )
-        conditions = get_devices_for_ip_queryset(
-            ip_qs, include_subnet_division=_has_subnet_division()
+            raise ValidationError({name: error_message})
+        conditions = conditions_getter(
+            filtered_qs, include_subnet_division=_has_subnet_division()
         )
         return queryset.filter(conditions).distinct()
 
-    def filter_subnet(self, queryset, name, value):
-        try:
-            subnet_qs = filter_ipam_queryset(
-                Subnet.objects.all(),
-                value=value,
-                parser=lambda val: ip_network(val, strict=False),
-                field="subnet",
-                request=self.request,
-                org_field="organization",
-            )
-        except ValueError:
-            raise ValidationError({"subnet": _("Enter a valid subnet CIDR or UUID.")})
-        conditions = get_devices_for_subnet_queryset(
-            subnet_qs, include_subnet_division=_has_subnet_division()
+    def filter_ip_address(self, queryset, name, value):
+        return self._filter_by_ipam(
+            queryset,
+            name,
+            value,
+            ipam_queryset=IpAddress.objects.all(),
+            parser=ip_address,
+            field="ip_address",
+            org_field="subnet__organization",
+            error_message=_("Enter a valid IP address or UUID."),
+            conditions_getter=get_devices_for_ip_queryset,
         )
-        return queryset.filter(conditions).distinct()
+
+    def filter_subnet(self, queryset, name, value):
+        return self._filter_by_ipam(
+            queryset,
+            name,
+            value,
+            ipam_queryset=Subnet.objects.all(),
+            parser=lambda val: ip_network(val, strict=False),
+            field="subnet",
+            org_field="organization",
+            error_message=_("Enter a valid subnet CIDR or UUID."),
+            conditions_getter=get_devices_for_subnet_queryset,
+        )
 
     def _set_valid_filterform_lables(self):
         self.filters["group"].label = _("Device group")

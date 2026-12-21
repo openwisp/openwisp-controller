@@ -44,18 +44,14 @@ class SubnetFilter(SimpleInputFilter):
         value = (self.value() or "").strip()
         if not value:
             return queryset
-        try:
-            subnet_qs = filter_ipam_queryset(
-                Subnet.objects.all(),
-                value=value,
-                parser=lambda val: ip_network(val, strict=False),
-                field="subnet",
-                request=request,
-                org_field="organization",
-            )
-        except ValueError:
-            messages.error(request, _("Invalid subnet."))
-            return queryset.none()
+        subnet_qs = filter_ipam_queryset(
+            Subnet.objects.all(),
+            value=value,
+            parser=lambda val: ip_network(val, strict=False),
+            field="subnet",
+            request=request,
+            org_field="organization",
+        )
         return queryset.filter(get_devices_for_subnet_queryset(subnet_qs)).distinct()
 
 
