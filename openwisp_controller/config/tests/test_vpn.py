@@ -1116,6 +1116,18 @@ class TestWireguardTransaction(BaseTestVpn, TestWireguardVpnMixin, TransactionTe
                 [{"key": "new-token"}],
             )
 
+        with self.subTest("backend changed before commit"):
+            with (
+                mock.patch.object(trigger_vpn_server_endpoint, "delay") as mocked_delay,
+                transaction.atomic(),
+            ):
+                vpn.save()
+                # update() stands in for another request switching the backend
+                Vpn.objects.filter(pk=vpn.pk).update(
+                    backend=self._BACKENDS["zerotier"], auth_token="zerotier-token"
+                )
+            mocked_delay.assert_not_called()
+
     @mock.patch("openwisp_controller.config.tasks.requests.post")
     def test_webhook_auth_token_cleared_in_transaction(self, mocked_post):
         mocked_post.return_value = self.mock_response

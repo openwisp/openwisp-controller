@@ -508,13 +508,14 @@ class AbstractVpn(
 
     @classmethod
     def _send_webhook(cls, vpn_id):
-        # The settings may have changed since the callback was registered.
-        queryset = cls.objects.filter(pk=vpn_id)
+        # The VPN may have changed since the callback was registered. Check the
+        # backend too, because ZeroTier keeps its controller token in auth_token.
+        queryset = cls.objects.filter(pk=vpn_id, backend__icontains="wireguard")
         vpn = queryset.values("webhook_endpoint", "auth_token").first()
         if not vpn or not (vpn["webhook_endpoint"] and vpn["auth_token"]):
             logger.info(
-                f"Cannot update configuration of VPN server {vpn_id}, "
-                "webhook endpoint and authentication token are empty."
+                f"Cannot update configuration of VPN server {vpn_id}, it was "
+                "deleted, is not a WireGuard VPN or has no webhook settings."
             )
             return
         trigger_vpn_server_endpoint.delay(
