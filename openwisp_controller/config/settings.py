@@ -82,3 +82,17 @@ if not (
     raise ImproperlyConfigured(
         "OPENWISP_CONTROLLER_WHOIS_REFRESH_THRESHOLD_DAYS must be a positive integer"
     )
+VPN_SERVER_CERT_EXTENSIONS = get_setting(
+    "VPN_SERVER_CERT_EXTENSIONS",
+    [
+        {"name": "nsCertType", "value": "server", "critical": False},
+        {"name": "extendedKeyUsage", "value": "serverAuth", "critical": False},
+    ],
+)
+VPN_CLIENT_CERT_EXTENSIONS = get_setting(
+    "VPN_CLIENT_CERT_EXTENSIONS",
+    [
+        {"name": "nsCertType", "value": "client", "critical": False},
+        {"name": "extendedKeyUsage", "value": "clientAuth", "critical": False},
+    ],
+)
