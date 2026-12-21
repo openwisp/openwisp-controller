@@ -1480,16 +1480,19 @@ class TestBSSIDEstimatedLocation(TestEstimatedLocationMixin, TestGeoMixin, TestC
         "openwisp_controller.geo.estimated_location.tasks.geolocate_access_points"
     )
     @mock.patch(
-        "openwisp_controller.geo.estimated_location.tasks.scan_bssid_access_points"
+        "openwisp_controller.geo.estimated_location.bssid.get_openwrt_connection"
     )
     def test_task_creates_estimated_location_without_command_history(
-        self, mocked_scan, mocked_geolocate, mocked_notify
+        self, mocked_connection, mocked_geolocate, mocked_notify
     ):
-        mocked_scan.return_value = [
-            {"bssid": "AA:BB:CC:DD:EE:01", "signal": -45, "channel": 6},
-            {"bssid": "AA:BB:CC:DD:EE:02", "signal": -50, "channel": 36},
-            {"bssid": "AA:BB:CC:DD:EE:03", "signal": -60, "channel": 40},
+        connection = mock.MagicMock()
+        connection.connector_instance.supports_bssid_scan = True
+        connection.connector_instance.scan_bssids.return_value = [
+            {"bssid": "94:65:2D:AA:BB:01", "signal": -45, "channel": 6},
+            {"bssid": "94:65:2D:AA:BB:02", "signal": -50, "channel": 36},
+            {"bssid": "94:65:2D:AA:BB:03", "signal": -60, "channel": 40},
         ]
+        mocked_connection.return_value = connection
         mocked_geolocate.return_value = Point(12.5, 45.5, srid=4326)
         device = self._create_device(
             name="bssid-device",
@@ -1860,6 +1863,135 @@ class TestBSSIDEstimatedLocation(TestEstimatedLocationMixin, TestGeoMixin, TestC
         device2.refresh_from_db()
         self.assertEqual(device2.devicelocation.location_id, shared_location.pk)
         self.assertFalse(Location.objects.filter(pk=old_location.pk).exists())
+
+    def test_bssid_result_discarded_when_ip_changed_during_scan(self):
+        device = self._create_device(
+            name="scan-ip-device",
+            mac_address="00:11:22:33:44:d1",
+            last_ip="10.0.0.10",
+        )
+        result = EstimatedLocationService(device).update_from_bssid(
+            Point(1, 2, srid=4326), notify=False, force=True, scan_ip="10.0.0.9"
+        )
+        self.assertFalse(result)
+        self.assertFalse(
+            DeviceLocation.objects.filter(content_object_id=device.pk).exists()
+        )
+
+    def test_moved_device_detaches_from_shared_location(self):
+        staying_device = self._create_device(
+            name="staying-device",
+            mac_address="00:11:22:33:44:d2",
+            last_ip="172.217.22.31",
+        )
+        moved_device = self._create_device(
+            name="moved-device",
+            mac_address="00:11:22:33:44:d3",
+            last_ip="172.217.22.32",
+        )
+        shared_location = self._create_location(
+            name="Previously shared location",
+            organization=self.org,
+            geometry=Point(1, 2, srid=4326),
+            is_estimated=True,
+        )
+        self._create_object_location(
+            content_object=staying_device, location=shared_location
+        )
+        self._create_object_location(
+            content_object=moved_device, location=shared_location
+        )
+        DeviceLocation.objects.filter(
+            content_object_id__in=[staying_device.pk, moved_device.pk]
+        ).update(bssid_estimated=True)
+        result = EstimatedLocationService(moved_device).update_from_bssid(
+            Point(3, 4, srid=4326), notify=False, force=True
+        )
+        self.assertTrue(result)
+        moved_location_id = DeviceLocation.objects.get(
+            content_object_id=moved_device.pk
+        ).location_id
+        self.assertNotEqual(moved_location_id, shared_location.pk)
+        shared_location.refresh_from_db()
+        self.assertEqual(shared_location.geometry, Point(1, 2, srid=4326))
+        self.assertEqual(
+            DeviceLocation.objects.get(content_object_id=staying_device.pk).location_id,
+            shared_location.pk,
+        )
+
+    @mock.patch("openwisp_controller.geo.estimated_location.utils.notify.send")
+    def test_bssid_conflict_with_distinct_peer_locations(self, mocked_notify):
+        shared_ip = "172.217.22.33"
+        device = self._create_device(
+            name="conflict-device",
+            mac_address="00:11:22:33:44:d4",
+            last_ip=shared_ip,
+        )
+        locations = [
+            self._create_location(
+                name=f"Peer location {index}",
+                organization=self.org,
+                geometry=Point(index, index, srid=4326),
+                is_estimated=True,
+            )
+            for index in (1, 2)
+        ]
+        peers = [
+            self._create_device(
+                name=f"peer-device-{index}",
+                mac_address=f"00:11:22:33:44:d{index + 5}",
+                last_ip=shared_ip,
+            )
+            for index in (1, 2, 3)
+        ]
+        self._create_object_location(content_object=peers[0], location=locations[0])
+        self._create_object_location(content_object=peers[1], location=locations[0])
+        self._create_object_location(content_object=peers[2], location=locations[1])
+        result = EstimatedLocationService(device).update_from_bssid(
+            Point(5, 6, srid=4326), notify=False, force=True
+        )
+        self.assertFalse(result)
+        self.assertFalse(
+            DeviceLocation.objects.filter(content_object_id=device.pk).exists()
+        )
+
+    def test_shared_manual_location_replaces_estimated_location(self):
+        shared_ip = "172.217.22.34"
+        peer = self._create_device(
+            name="manual-peer-device",
+            mac_address="00:11:22:33:44:d8",
+            last_ip=shared_ip,
+        )
+        device = self._create_device(
+            name="estimated-device",
+            mac_address="00:11:22:33:44:d9",
+            last_ip=shared_ip,
+        )
+        manual_location = self._create_location(
+            name="Shared manual location",
+            organization=self.org,
+            geometry=Point(7, 8, srid=4326),
+            is_estimated=False,
+        )
+        estimated_location = self._create_location(
+            name="Own estimated location",
+            organization=self.org,
+            geometry=Point(1, 2, srid=4326),
+            is_estimated=True,
+        )
+        self._create_object_location(content_object=peer, location=manual_location)
+        self._create_object_location(content_object=device, location=estimated_location)
+        DeviceLocation.objects.filter(content_object_id=device.pk).update(
+            bssid_estimated=True
+        )
+        result = EstimatedLocationService(device).update_from_bssid(
+            Point(9, 9, srid=4326), notify=False, force=True
+        )
+        self.assertFalse(result)
+        device_location = DeviceLocation.objects.get(content_object_id=device.pk)
+        self.assertEqual(device_location.location_id, manual_location.pk)
+        self.assertFalse(device_location.bssid_estimated)
+        self.assertFalse(Location.objects.filter(pk=estimated_location.pk).exists())
 
 
 class TestBSSIDGeolocationHelpers(TestCase):

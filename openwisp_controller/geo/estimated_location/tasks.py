@@ -35,7 +35,7 @@ BSSID_MAX_RETRIES = 10
 # Keep estimated-location decisions in EstimatedLocationService.
 
 
-def _schedule_bssid_retry(device_pk, force=False, notify=True, retry_count=1):
+def _schedule_bssid_retry(device_pk, force=False, notify=None, retry_count=1):
     try:
         current_app.send_task(
             "bssid_estimated_location_task",
@@ -119,6 +119,7 @@ def manage_estimated_locations(device_pk, ip_address, force_bssid=False):
                 whois_obj = WHOISInfo.objects.filter(ip_address=ip_address).first()
                 service.update_from_whois(ip_address, whois_obj)
                 return
+            scan_ip = device.last_ip
         # Perform network requests outside the transaction and row lock.
         with bssid_scan_lock(device.pk) as scan_acquired:
             if scan_acquired:
@@ -131,14 +132,13 @@ def manage_estimated_locations(device_pk, ip_address, force_bssid=False):
                     _schedule_bssid_retry(
                         device.pk,
                         force=force_bssid,
-                        notify=True,
                         retry_count=1,
                     )
                     coordinates = None
                 else:
                     if coordinates:
                         EstimatedLocationService(device).update_from_bssid(
-                            coordinates, notify=True, force=force_bssid
+                            coordinates, force=force_bssid, scan_ip=scan_ip
                         )
                         return
             else:
@@ -161,6 +161,16 @@ def manage_estimated_locations(device_pk, ip_address, force_bssid=False):
             service = EstimatedLocationService(device)
             if not service.check_whois_estimated_location_enabled(
                 device.organization_id
+            ):
+                return
+            device_location = getattr(device, "devicelocation", None)
+            if (
+                bssid_enabled
+                and not force_bssid
+                and device_location
+                and device_location.bssid_estimated
+                and device_location.location
+                and device_location.location.is_estimated
             ):
                 return
             if bssid_enabled:
@@ -198,6 +208,7 @@ def manage_bssid_estimated_location(
     service = EstimatedLocationService(device)
     if not service.should_attempt_bssid(force):
         return
+    scan_ip = device.last_ip
     with bssid_scan_lock(device.pk) as scan_acquired:
         if not scan_acquired:
             logger.info("BSSID scan already in progress for device %s", device.pk)
@@ -217,4 +228,4 @@ def manage_bssid_estimated_location(
             return
     if not coordinates:
         return
-    service.update_from_bssid(coordinates, notify=notify, force=force)
+    service.update_from_bssid(coordinates, notify=notify, force=force, scan_ip=scan_ip)

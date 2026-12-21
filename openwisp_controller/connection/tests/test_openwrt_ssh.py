@@ -26,8 +26,8 @@ class TestOpenWrtBssidScan(SimpleTestCase):
         }
         radio0_scan = {
             "results": [
-                {"bssid": "aa:bb:cc:dd:ee:01", "signal": -70, "channel": 1},
-                {"bssid": "AA:BB:CC:DD:EE:01", "signal": -45, "channel": 6},
+                {"bssid": "94:65:2d:aa:bb:01", "signal": -70, "channel": 1},
+                {"bssid": "94:65:2D:AA:BB:01", "signal": -45, "channel": 6},
                 {"bssid": "ff:ff:ff:ff:ff:ff", "signal": -20, "channel": 1},
                 {"bssid": "00:00:5e:00:00:01", "signal": -20, "channel": 1},
                 {"bssid": "invalid", "signal": -10, "channel": 1},
@@ -35,9 +35,9 @@ class TestOpenWrtBssidScan(SimpleTestCase):
         }
         radio2_scan = {
             "results": [
-                {"bssid": "aa:bb:cc:dd:ee:02", "signal": -50, "channel": 36},
-                {"bssid": "aa:bb:cc:dd:ee:03", "signal": -60, "channel": 40},
-                {"ssid": "should-not-be-used", "bssid": "aa:bb:cc:dd:ee:04"},
+                {"bssid": "94:65:2d:aa:bb:02", "signal": -50, "channel": 36},
+                {"bssid": "94:65:2d:aa:bb:03", "signal": -60, "channel": 40},
+                {"ssid": "should-not-be-used", "bssid": "94:65:2d:aa:bb:04"},
             ]
         }
 
@@ -58,10 +58,10 @@ class TestOpenWrtBssidScan(SimpleTestCase):
         self.assertEqual(
             results,
             [
-                {"bssid": "AA:BB:CC:DD:EE:01", "signal": -45, "channel": 6},
-                {"bssid": "AA:BB:CC:DD:EE:02", "signal": -50, "channel": 36},
-                {"bssid": "AA:BB:CC:DD:EE:03", "signal": -60, "channel": 40},
-                {"bssid": "AA:BB:CC:DD:EE:04"},
+                {"bssid": "94:65:2D:AA:BB:01", "signal": -45, "channel": 6},
+                {"bssid": "94:65:2D:AA:BB:02", "signal": -50, "channel": 36},
+                {"bssid": "94:65:2D:AA:BB:03", "signal": -60, "channel": 40},
+                {"bssid": "94:65:2D:AA:BB:04"},
             ],
         )
         commands = [call.args[0] for call in mocked_exec.call_args_list]
@@ -71,6 +71,40 @@ class TestOpenWrtBssidScan(SimpleTestCase):
         self.assertNotIn('ubus call iwinfo scan \'{"device":"radio1"}\'', commands)
         for result in results:
             self.assertNotIn("ssid", result)
+
+    def test_locally_administered_bssids_are_filtered(self):
+        status = {"radio0": {"up": True, "disabled": False, "config": {}}}
+        local_access_points = [
+            {"bssid": f"02:00:00:00:00:{index:02X}", "signal": -20 - index}
+            for index in range(12)
+        ]
+        usable_access_points = [
+            {"bssid": "94:65:2d:aa:bb:01", "signal": -70, "channel": 6},
+            {"bssid": "94:65:2d:aa:bb:02", "signal": -75, "channel": 36},
+            {"bssid": "94:65:2d:aa:bb:03", "signal": -80, "channel": 40},
+        ]
+        scan = {"results": local_access_points + usable_access_points}
+
+        def exec_command(command, **kwargs):
+            if command == "ubus call network.wireless status":
+                return json.dumps(status), 0
+            if command == 'ubus call iwinfo scan \'{"device":"radio0"}\'':
+                return json.dumps(scan), 0
+            raise AssertionError(f"Unexpected command: {command}")
+
+        with mock.patch.object(
+            self.connector, "exec_command", side_effect=exec_command
+        ):
+            results = self.connector.scan_bssids()
+
+        self.assertEqual(
+            [access_point["bssid"] for access_point in results],
+            [
+                "94:65:2D:AA:BB:01",
+                "94:65:2D:AA:BB:02",
+                "94:65:2D:AA:BB:03",
+            ],
+        )
 
     def test_no_enabled_radios_returns_empty_without_scanning(self):
         status = {
@@ -93,7 +127,7 @@ class TestOpenWrtBssidScan(SimpleTestCase):
         }
         radio1_scan = {
             "results": [
-                {"bssid": "aa:bb:cc:dd:ee:05", "signal": -55, "channel": 6},
+                {"bssid": "94:65:2d:aa:bb:05", "signal": -55, "channel": 6},
             ]
         }
 
@@ -112,7 +146,7 @@ class TestOpenWrtBssidScan(SimpleTestCase):
             results = self.connector.scan_bssids()
         self.assertEqual(
             results,
-            [{"bssid": "AA:BB:CC:DD:EE:05", "signal": -55, "channel": 6}],
+            [{"bssid": "94:65:2D:AA:BB:05", "signal": -55, "channel": 6}],
         )
 
     def test_invalid_wireless_status_raises_scan_error(self):

@@ -185,7 +185,7 @@ class EstimatedLocationService:
             content_object_id=self.device.pk, bssid_estimated=True
         ).update(bssid_estimated=False)
 
-    def update_from_bssid(self, coordinates, notify=None, force=False):
+    def update_from_bssid(self, coordinates, notify=None, force=False, scan_ip=None):
         """Create, update, or share an estimated location from BSSID data."""
         if not coordinates or self.device.is_deactivated():
             return False
@@ -200,6 +200,12 @@ class EstimatedLocationService:
                 .select_related("devicelocation__location")
                 .get(pk=self.device.pk)
             )
+            if scan_ip is not None and device.last_ip != scan_ip:
+                logger.info(
+                    "Device %s IP changed during BSSID scan, discarding result.",
+                    device.pk,
+                )
+                return False
             if (
                 device.is_deactivated()
                 or not self.check_bssid_estimated_location_enabled(
@@ -208,9 +214,14 @@ class EstimatedLocationService:
             ):
                 return False
             device_location = getattr(device, "devicelocation", None)
-            current_location = (
-                device_location.location if device_location is not None else None
-            )
+            if device_location is not None and device_location.location_id:
+                # Lock the Location row so a concurrent manual edit cannot
+                # interleave between the estimated check and the write below.
+                current_location = Location.objects.select_for_update().get(
+                    pk=device_location.location_id
+                )
+            else:
+                current_location = None
             if current_location and not current_location.is_estimated:
                 logger.info(
                     "Non Estimated location already set for %s. "
@@ -242,28 +253,59 @@ class EstimatedLocationService:
                     return False
                 if shared_location is not None:
                     existing_location = shared_location
+            if existing_location is not None and (
+                current_location is None or existing_location.pk != current_location.pk
+            ):
+                # Lock a peer's shared location too before checking/writing it.
+                existing_location = Location.objects.select_for_update().get(
+                    pk=existing_location.pk
+                )
             notify_type = None
+            create_new = existing_location is None
             if existing_location and not existing_location.is_estimated:
-                if current_location is None:
+                # Attach the device to a peer's shared manual location, even
+                # when that replaces an estimated location.
+                if current_location is None or current_location.is_estimated:
                     if device_location is None:
                         device_location = DeviceLocation(content_object=device)
                     device_location.location = existing_location
                     device_location.bssid_estimated = False
                     device_location.full_clean()
                     device_location.save()
+                    if (
+                        current_location is not None
+                        and not Device.objects.filter(
+                            devicelocation__location_id=current_location.pk
+                        )
+                        .exclude(pk=device.pk)
+                        .exists()
+                    ):
+                        current_location.delete()
                 return False
             if existing_location and existing_location.is_estimated:
-                if existing_location.geometry != coordinates:
-                    existing_location.geometry = coordinates
-                    existing_location.full_clean()
-                    existing_location.save(
-                        update_fields=["geometry"], _set_estimated=True
+                # Detach the device when other devices still use this location
+                # from a different IP: updating it in place would move them too.
+                if (
+                    Device.objects.filter(
+                        devicelocation__location_id=existing_location.pk
                     )
-                    location_changed = True
-                result_location = existing_location
-                if current_location is None or location_changed:
-                    notify_type = "estimated_location_updated"
-            else:
+                    .exclude(pk=device.pk)
+                    .exclude(last_ip=device.last_ip)
+                    .exists()
+                ):
+                    create_new = True
+                else:
+                    if existing_location.geometry != coordinates:
+                        existing_location.geometry = coordinates
+                        existing_location.full_clean()
+                        existing_location.save(
+                            update_fields=["geometry"], _set_estimated=True
+                        )
+                        location_changed = True
+                    result_location = existing_location
+                    if current_location is None or location_changed:
+                        notify_type = "estimated_location_updated"
+            if create_new:
                 defaults = get_location_defaults_from_bssid(device, coordinates)
                 result_location = Location(
                     **defaults,
@@ -301,24 +343,22 @@ class EstimatedLocationService:
 
     def _find_shared_location(self, device):
         Device = load_model("config", "Device")
-        devices_with_location = list(
-            Device.objects.only("id", "devicelocation", "devicelocation__location")
-            .select_related("devicelocation__location")
-            .filter(
+        Location = load_model("geo", "Location")
+        location_ids = list(
+            Device.objects.filter(
                 organization_id=device.organization_id,
                 _is_deactivated=False,
                 last_ip=device.last_ip,
                 devicelocation__location__isnull=False,
             )
-            .exclude(pk=device.pk)[:2]
+            .exclude(pk=device.pk)
+            .values_list("devicelocation__location_id", flat=True)
+            .distinct()[:2]
         )
-        location_ids = {
-            other.devicelocation.location_id for other in devices_with_location
-        }
         if len(location_ids) > 1:
             return None, True
-        if devices_with_location:
-            return devices_with_location[0].devicelocation.location, False
+        if location_ids:
+            return Location.objects.get(pk=location_ids[0]), False
         return None, False
 
     def update_from_whois(self, ip_address, whois):

@@ -27,6 +27,10 @@ class OpenWrt(Ssh):
         # Broadcast and IANA-reserved addresses cannot be geolocated.
         if bssid == "FF:FF:FF:FF:FF:FF" or bssid.startswith("00:00:5E"):
             return None
+        # Locally administered addresses are silently dropped by the Google
+        # Geolocation API, so reject them before ranking the strongest BSSIDs.
+        if int(parts[0], 16) & 0x02:
+            return None
         return bssid
 
     @staticmethod

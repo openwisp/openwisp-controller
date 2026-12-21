@@ -552,15 +552,19 @@ class AbstractDevice(OrgMixin, BaseModel):
             return
         old_last_ip = self._initial_last_ip
         if creating or self.last_ip != old_last_ip:
-            if app_settings.WHOIS_CONFIGURED:
-                self.whois_service.process_ip_data_and_location()
-            device_last_ip_changed.send(
-                sender=self.__class__,
-                instance=self,
-                last_ip=self.last_ip,
-                old_last_ip=old_last_ip,
-                creating=creating,
-            )
+            # Wrap the change handling in a transaction so the BSSID flag reset
+            # performed by the device_last_ip_changed signal is committed before
+            # any on_commit callbacks enqueued here (e.g. the WHOIS task) run.
+            with transaction.atomic():
+                if app_settings.WHOIS_CONFIGURED:
+                    self.whois_service.process_ip_data_and_location()
+                device_last_ip_changed.send(
+                    sender=self.__class__,
+                    instance=self,
+                    last_ip=self.last_ip,
+                    old_last_ip=old_last_ip,
+                    creating=creating,
+                )
         elif app_settings.WHOIS_CONFIGURED:
             self.whois_service.update_whois_info()
         self._initial_last_ip = self.last_ip

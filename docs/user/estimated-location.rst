@@ -31,10 +31,10 @@ This feature automatically creates or updates a device's location based on
 latitude and longitude information retrieved from the :doc:`whois`
 feature.
 
-When BSSID Estimated Location is also enabled, OpenWISP can instead (or as
-a fallback to WHOIS) use nearby WiFi access points scanned by OpenWrt
-devices to estimate a more precise location. See
-:ref:`bssid_estimated_location` below.
+When BSSID Estimated Location is also enabled, OpenWISP prefers nearby
+WiFi access points scanned by OpenWrt devices to estimate a more precise
+location, and falls back to WHOIS when a BSSID scan does not produce
+coordinates. See :ref:`bssid_estimated_location` below.
 
 It is very useful for those users who have devices scattered across
 different geographic regions and would like some help to place the devices
