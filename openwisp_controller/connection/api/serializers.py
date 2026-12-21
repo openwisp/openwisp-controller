@@ -151,6 +151,17 @@ class BatchCommandExecuteSerializer(
             self.fields["type"].required = False
             self.fields["label"].required = False
 
+    def filter_fields(self):
+        """Allow superusers to omit the organization when targeting devices.
+
+        The Users mixin normally requires this field. Batch commands can
+        target all organizations or derive one from a group or location.
+        The validate() method still rejects a missing organization for
+        non-superusers.
+        """
+        super().filter_fields()
+        self.fields["organization"].required = False
+
     class Meta:
         model = BatchCommand
         fields = (
