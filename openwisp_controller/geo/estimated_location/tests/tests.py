@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest import mock
 from uuid import uuid4
 
+from django.contrib.contenttypes.models import ContentType
 from django.contrib.gis.geos import GEOSGeometry, Point
 from django.core.cache import cache
 from django.core.exceptions import ImproperlyConfigured, ValidationError
@@ -753,6 +754,9 @@ class TestEstimatedLocationTransaction(
             # 3 queries related to notifications cleanup,
             # 1 to set BatchCommand.location to NULL when the location is deleted
             device2.refresh_from_db()
+            # Keep the notification cleanup query count independent of
+            # content type caching done by earlier tests.
+            ContentType.objects.clear_cache()
             with self.assertNumQueries(17):
                 manage_estimated_locations(device2.pk, device2.last_ip)
             mock_info.assert_called_once_with(
@@ -1447,11 +1451,8 @@ class TestBSSIDEstimatedLocation(TestEstimatedLocationMixin, TestGeoMixin, TestC
     def setUp(self):
         cache.clear()
         super().setUp()
+        self.addCleanup(ContentType.objects.clear_cache)
         self.admin = self._get_admin()
-        with contextlib.suppress(ImproperlyConfigured):
-            unregister_notification_type("estimated_location_info")
-        with mock.patch.object(config_app_settings, "WHOIS_CONFIGURED", True):
-            register_estimated_location_notification_types()
         self.org = self._get_org()
         self.api_key = mock.patch.object(
             geo_settings, "GOOGLE_GEOLOCATION_API_KEY", "test-key"
