@@ -103,6 +103,25 @@ class TestDeviceAdmin(
         )
         self.assertEqual(Command.objects.count(), 1)
 
+    def test_command_widget_hidden_for_disabled_connection(self):
+        org = self._get_org()
+        device = self._create_config(organization=org).device
+        device_conn = self._create_device_connection(
+            device=device,
+            credentials=self._create_credentials(organization=org),
+            enabled=False,
+        )
+        self.login()
+        path = reverse(f"admin:{self.config_app_label}_device_change", args=[device.id])
+        self.open(path)
+        self.hide_loading_overlay()
+        self.wait_for_invisibility(By.CSS_SELECTOR, "ul.object-tools a#send-command")
+        device_conn.enabled = True
+        device_conn.save()
+        self.open(path)
+        self.hide_loading_overlay()
+        self.wait_for_visibility(By.CSS_SELECTOR, "ul.object-tools a#send-command")
+
     def test_device_form_shows_command_input_as_text(self):
         org = self._get_org()
         device_conn = self._create_device_connection(

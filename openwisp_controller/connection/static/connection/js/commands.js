@@ -95,11 +95,33 @@ function initCommandDropdown($) {
     $(widgetElement).insertBefore($(".object-tools li+li")[0]);
   });
 
-  // Only show "Send command" button when a device has credentials present
+  // Only show "Send command" button when a device has an enabled connection,
+  // otherwise the command can't run and fails with an error
+  function hasEnabledConnection() {
+    return (
+      $(".dynamic-deviceconnection_set")
+        .not(".empty-form")
+        .filter(function () {
+          return (
+            $(this).find("input[name$='-enabled']").is(":checked") &&
+            !$(this).find("input[name$='-DELETE']").is(":checked")
+          );
+        }).length > 0
+    );
+  }
+
+  function toggleSendCommand() {
+    $("#send-command").parent().toggleClass("ow-hide", !hasEnabledConnection());
+  }
+
   $(function () {
-    if ($(".dynamic-deviceconnection_set").length === 0) {
-      $("#send-command").parent().addClass("ow-hide");
-    }
+    toggleSendCommand();
+    $(document).on(
+      "change",
+      "input[name^='deviceconnection_set-'][name$='-enabled'], " +
+        "input[name^='deviceconnection_set-'][name$='-DELETE']",
+      toggleSendCommand,
+    );
   });
 
   $(".object-tools").on("click", "#send-command", function (e) {
