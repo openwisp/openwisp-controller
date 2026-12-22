@@ -155,6 +155,105 @@ class TestCommandsConsumer(BaseTestModels, CreateCommandMixin):
         )
         assert await communicator.receive_output() == {"type": "websocket.close"}
 
+    async def test_access_revoked(self, client):
+        """The default groups have no permissions in tests without migrations,
+        so the device permissions of the operator role are assigned directly.
+        """
+        org = await database_sync_to_async(self._get_org)()
+        device = await database_sync_to_async(self._create_device)(organization=org)
+        device_perm_codenames = ["add_device", "change_device", "delete_device"]
+        update_event = {"type": "send.update", "model": "Command", "data": {}}
+
+        def create_manager():
+            user = self._create_user(
+                username="revoked-manager",
+                email="revoked-manager@test.com",
+                is_staff=True,
+            )
+            user.user_permissions.set(
+                Permission.objects.filter(
+                    content_type__app_label=Device._meta.app_label,
+                    codename__in=device_perm_codenames,
+                )
+            )
+            OrganizationUser.objects.create(user=user, organization=org, is_admin=True)
+            return User.objects.get(pk=user.pk)
+
+        async def connect_user(user_pk):
+            communicator = WebsocketCommunicator(
+                CommandConsumer.as_asgi(), f"ws/controller/device/{device.pk}/command"
+            )
+            communicator.scope["url_route"] = {"kwargs": {"pk": str(device.pk)}}
+            communicator.scope["user"] = await database_sync_to_async(User.objects.get)(
+                pk=user_pk
+            )
+            connected, _ = await communicator.connect()
+            assert connected is True
+            return communicator
+
+        async def send_update():
+            await get_channel_layer().group_send(
+                f"config.device-{device.pk}", update_event
+            )
+
+        async def assert_update_closes(communicator, reason):
+            await send_update()
+            assert await communicator.receive_output() == {
+                "type": "websocket.close"
+            }, f"Expected websocket to close after {reason}"
+            await communicator.disconnect()
+
+        manager = await database_sync_to_async(create_manager)()
+        await database_sync_to_async(client.force_login)(manager)
+        communicator = await self._get_communicator(client, device.pk)
+        await send_update()
+        assert await communicator.receive_json_from() == {
+            "model": "Command",
+            "data": {},
+        }
+        await database_sync_to_async(User.objects.filter(pk=manager.pk).update)(
+            is_staff=False
+        )
+        await assert_update_closes(communicator, "revoking staff status")
+        await database_sync_to_async(User.objects.filter(pk=manager.pk).update)(
+            is_staff=True
+        )
+        communicator = await connect_user(manager.pk)
+        delete_perm = await database_sync_to_async(Permission.objects.get)(
+            content_type__app_label=Device._meta.app_label,
+            codename="delete_device",
+        )
+        await database_sync_to_async(manager.user_permissions.remove)(delete_perm)
+        await assert_update_closes(communicator, "revoking device permission")
+        await database_sync_to_async(manager.user_permissions.add)(delete_perm)
+        communicator = await connect_user(manager.pk)
+        await database_sync_to_async(
+            OrganizationUser.objects.filter(user=manager, organization=org).delete
+        )()
+        await assert_update_closes(communicator, "revoking organization membership")
+        await database_sync_to_async(User.objects.filter(pk=manager.pk).update)(
+            is_superuser=True
+        )
+        communicator = await connect_user(manager.pk)
+        await database_sync_to_async(User.objects.filter(pk=manager.pk).update)(
+            is_superuser=False
+        )
+        await assert_update_closes(communicator, "revoking superuser status")
+        await database_sync_to_async(OrganizationUser.objects.create)(
+            user=manager, organization=org, is_admin=True
+        )
+        communicator = await connect_user(manager.pk)
+        await database_sync_to_async(User.objects.filter(pk=manager.pk).update)(
+            is_active=False
+        )
+        await assert_update_closes(communicator, "deactivating user")
+        await database_sync_to_async(User.objects.filter(pk=manager.pk).update)(
+            is_active=True
+        )
+        communicator = await connect_user(manager.pk)
+        await database_sync_to_async(User.objects.filter(pk=manager.pk).delete)()
+        await assert_update_closes(communicator, "deleting user")
+
 
 @pytest.mark.asyncio
 @pytest.mark.django_db(transaction=True)
