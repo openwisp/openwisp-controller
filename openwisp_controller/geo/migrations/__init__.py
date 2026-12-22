@@ -37,3 +37,9 @@ def assign_geo_settings_permissions_to_groups(apps, schema_editor):
     _assign_permissions_to_groups(
         apps, schema_editor, operators_and_admins_can_change=["organizationgeosettings"]
     )
+
+
+def assign_device_group_location_permissions_to_groups(apps, schema_editor):
+    _assign_permissions_to_groups(
+        apps, schema_editor, operators_and_admins_can_change=["devicegrouplocation"]
+    )

@@ -123,16 +123,12 @@ class BaseFloorPlan(OrgMixin, AbstractFloorPlan):
         super().clean()
 
 
-class BaseDeviceLocation(ValidateOrgMixin, AbstractObjectLocation):
+class _BaseGeoObjectLocation(ValidateOrgMixin, AbstractObjectLocation):
     # remove generic foreign key attributes
-    # (we use a direct foreign key to Device)
+    # (we use a direct foreign key to the target model)
     content_type = None
     object_id = None
 
-    # reuse the same generic attribute name used in django-loci
-    content_object = models.OneToOneField(
-        get_model_name("config", "Device"), models.CASCADE
-    )
     # override parent foreign key targets
     location = models.ForeignKey(
         get_model_name("geo", "Location"), models.CASCADE, blank=True, null=True
@@ -151,6 +147,16 @@ class BaseDeviceLocation(ValidateOrgMixin, AbstractObjectLocation):
         self._validate_org_relation("floorplan", field_error="floorplan")
         super().clean()
 
+
+class BaseDeviceLocation(_BaseGeoObjectLocation):
+    # reuse the same generic attribute name used in django-loci
+    content_object = models.OneToOneField(
+        get_model_name("config", "Device"), models.CASCADE
+    )
+
+    class Meta(_BaseGeoObjectLocation.Meta):
+        abstract = True
+
     @property
     def device(self):
         return self.content_object
@@ -158,6 +164,24 @@ class BaseDeviceLocation(ValidateOrgMixin, AbstractObjectLocation):
     @property
     def organization_id(self):
         return self.device.organization_id
+
+
+class BaseDeviceGroupLocation(_BaseGeoObjectLocation):
+    # reuse the same generic attribute name used in django-loci
+    content_object = models.OneToOneField(
+        get_model_name("config", "DeviceGroup"), models.CASCADE
+    )
+
+    class Meta(_BaseGeoObjectLocation.Meta):
+        abstract = True
+
+    @property
+    def device_group(self):
+        return self.content_object
+
+    @property
+    def organization_id(self):
+        return self.device_group.organization_id
 
 
 class AbstractOrganizationGeoSettings(models.Model):

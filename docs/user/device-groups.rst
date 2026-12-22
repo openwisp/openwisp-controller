@@ -77,6 +77,22 @@ The metadata field allows custom structure and validation to standardize
 information across all groups using the
 :ref:`OPENWISP_CONTROLLER_DEVICE_GROUP_SCHEMA` setting.
 
+.. _device_group_location:
+
+Group Location
+--------------
+
+When the geographic module (``openwisp_controller.geo``) is enabled,
+device groups include a **Map** section where an optional geographic
+location (and optional indoor floorplan) can be associated with the group.
+
+- When a device without an existing location is created in or assigned to
+  a group that has a location configured, the group's location (including
+  any floorplan and indoor position) is automatically assigned to the
+  device.
+- If a device already has a manually assigned location, that existing
+  location is preserved and not overwritten by the group's location.
+
 Variables vs Metadata
 ---------------------
 

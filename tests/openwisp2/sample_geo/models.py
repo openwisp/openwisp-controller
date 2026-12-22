@@ -2,6 +2,7 @@ from django.db import models
 
 from openwisp_controller.geo.base.models import (
     AbstractOrganizationGeoSettings,
+    BaseDeviceGroupLocation,
     BaseDeviceLocation,
     BaseFloorPlan,
     BaseLocation,
@@ -27,6 +28,11 @@ class FloorPlan(DetailsModel, BaseFloorPlan):
 
 class DeviceLocation(DetailsModel, BaseDeviceLocation):
     class Meta(BaseDeviceLocation.Meta):
+        abstract = False
+
+
+class DeviceGroupLocation(DetailsModel, BaseDeviceGroupLocation):
+    class Meta(BaseDeviceGroupLocation.Meta):
         abstract = False
 
 
