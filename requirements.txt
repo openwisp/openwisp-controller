@@ -1,4 +1,4 @@
-django-sortedm2m~=4.0.0
+django-sortedm2m~=4.1.0
 django-reversion~=6.5.2
 django-taggit~=7.0.0
 netjsonconfig @ https://github.com/openwisp/netjsonconfig/archive/refs/heads/1.4.tar.gz
