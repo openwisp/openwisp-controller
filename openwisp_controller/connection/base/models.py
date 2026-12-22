@@ -31,6 +31,7 @@ from ..commands import (
     get_command_choices,
     get_command_schema,
 )
+from ..connectors.ssh import Ssh
 from ..exceptions import NoWorkingDeviceConnectionError
 from ..signals import is_working_changed
 from ..tasks import (
@@ -299,18 +300,27 @@ class AbstractDeviceConnection(ConnectorMixin, TimeStampedEditableModel):
         self._initial_failure_reason = self.failure_reason
 
     @classmethod
-    def get_working_connection(
-        cls, device, connector="openwisp_controller.connection.connectors.ssh.Ssh"
-    ):
+    def _get_relevant_connectors(cls):
+        # Currently only SSH connectors are defined as relevant for device
+        # connections.
+        return tuple(
+            path
+            for path, _ in app_settings.CONNECTORS
+            if issubclass(import_string(path), Ssh)
+        )
+
+    @classmethod
+    def get_working_connection(cls, device, connector=None):
         # Deactivated devices are not filtered out here on purpose: a device that
         # is still "deactivating" needs one last connection so the cleared
         # configuration can be pushed to it. connect() below refuses fully
         # deactivated devices, so only the legitimate deactivating push gets
         # through.
+        connectors = (connector,) if connector else cls._get_relevant_connectors()
         qs = cls.objects.filter(
             device=device,
             enabled=True,
-            credentials__connector=connector,
+            credentials__connector__in=connectors,
         ).order_by("-is_working")
         # NoWorkingDeviceConnectionError.connection will be
         # equal to None if the device has no DeviceConnection.
