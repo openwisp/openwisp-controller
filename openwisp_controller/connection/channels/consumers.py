@@ -2,7 +2,6 @@ import json
 import logging
 from copy import deepcopy
 
-from django.contrib.auth import get_user_model
 from swapper import load_model
 
 from ...config.base.channels_consumer import BaseDeviceConsumer
@@ -17,9 +16,7 @@ BatchCommand = load_model("connection", "BatchCommand")
 
 class CommandConsumer(BaseDeviceConsumer):
     def send_update(self, event):
-        # the device can be moved to another organization after the socket
-        # was accepted
-        if not self.scope["user"].is_superuser and not self._user_manages_object():
+        if not self._has_access():
             self.close()
             return
         data = deepcopy(event)
@@ -32,17 +29,6 @@ class BatchCommandConsumer(BaseDeviceConsumer):
     channel_layer_group = "config.batchcommand"
     per_page = 20
     current_state_message = "request_current_state"
-
-    def _has_access(self):
-        """The connected user is reloaded because permissions and organization
-        memberships cached on the instance stored in the scope do not reflect
-        the changes made after the socket was accepted.
-        """
-        user = get_user_model().objects.filter(pk=self.scope["user"].pk).first()
-        if user is None or not user.is_active:
-            return False
-        self.scope["user"] = user
-        return self.is_user_authorized()
 
     def send_update(self, event):
         if not self._has_access():

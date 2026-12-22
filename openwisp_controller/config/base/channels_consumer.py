@@ -1,5 +1,6 @@
 from asgiref.sync import async_to_sync
 from channels.generic.websocket import WebsocketConsumer
+from django.contrib.auth import get_user_model
 from swapper import load_model
 
 Device = load_model("config", "Device")
@@ -22,6 +23,17 @@ class BaseDeviceConsumer(WebsocketConsumer):
             and self._user_has_permissions()
             and self._user_manages_object()
         )
+
+    def _has_access(self):
+        """The connected user is reloaded because permissions and organization
+        memberships cached on the instance stored in the scope do not reflect
+        the changes made after the socket was accepted.
+        """
+        user = get_user_model().objects.filter(pk=self.scope["user"].pk).first()
+        if user is None or not user.is_active:
+            return False
+        self.scope["user"] = user
+        return self.is_user_authorized()
 
     def _user_manages_object(self):
         """Checks that the user manages the current organization of the object."""
