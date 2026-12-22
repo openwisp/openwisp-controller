@@ -95,35 +95,27 @@ function initCommandDropdown($) {
     $(widgetElement).insertBefore($(".object-tools li+li")[0]);
   });
 
-  // Only show "Send command" button when a device has an enabled connection,
-  // otherwise the command can't run and fails with an error
+  // Only show "Send command" button when a device has a saved, enabled
+  // connection: unsaved edits are not used when the command is submitted,
+  // so the server would reject the command
   function hasEnabledConnection() {
     return (
-      $(".dynamic-deviceconnection_set")
+      $(".dynamic-deviceconnection_set.has_original")
         .not(".empty-form")
         .filter(function () {
-          return (
-            $(this).find("input[name$='-enabled']").is(":checked") &&
-            !$(this).find("input[name$='-DELETE']").is(":checked")
-          );
+          const checkbox = $(this).find("input[name$='-enabled']");
+          // Read-only rows render the saved value as an icon
+          return checkbox.length
+            ? checkbox.prop("defaultChecked")
+            : $(this).find(".field-enabled img[alt='True']").length > 0;
         }).length > 0
     );
   }
 
-  function toggleSendCommand() {
-    $("#send-command").parent().toggleClass("ow-hide", !hasEnabledConnection());
-  }
-
   $(function () {
-    toggleSendCommand();
-    $(document).on(
-      "change",
-      "input[name^='deviceconnection_set-'][name$='-enabled'], " +
-        "input[name^='deviceconnection_set-'][name$='-DELETE']",
-      toggleSendCommand,
-    );
-    // Rows added or removed without a checkbox change
-    $(document).on("formset:added formset:removed", toggleSendCommand);
+    if (!hasEnabledConnection()) {
+      $("#send-command").parent().addClass("ow-hide");
+    }
   });
 
   $(".object-tools").on("click", "#send-command", function (e) {
