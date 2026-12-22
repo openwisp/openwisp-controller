@@ -299,8 +299,20 @@ class TestVpn(BaseTestVpn, TestCase):
             "{mac_address}-{name}".format(**d.__dict__),
             client._get_common_name(),
         )
+
+        d.name = "a" * 63
+        original_name = d.name
+        common_name = client._get_common_name()
+        self.assertEqual(d.name, original_name)
+        self.assertEqual(
+            common_name[:-9],
+            f"{d.mac_address}-{original_name}"[:55],
+        )
+        self.assertEqual(len(common_name), 64)
         d.name = d.mac_address
-        self.assertIn(d.mac_address, client._get_common_name())
+        common_name = client._get_common_name()
+        self.assertEqual(common_name[:-9], d.mac_address)
+        self.assertEqual(d.name, d.mac_address)
 
     def test_get_auto_context_keys(self):
         vpn = self._create_vpn()
@@ -417,6 +429,8 @@ class TestVpn(BaseTestVpn, TestCase):
         )
         client.full_clean()
         client.save()
+        # Ensure _get_common_name does not mutate device.name
+        self.assertEqual(d.name, device_name)
         # The last 9 characters gets truncated and replaced with unique id
         self.assertIn(
             "{mac_address}-{name}".format(**d.__dict__)[:-9], client._get_common_name()
