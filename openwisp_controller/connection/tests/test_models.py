@@ -171,6 +171,48 @@ class TestModels(BaseTestModels, TestCase):
                 conn = DeviceConnection.get_working_connection(device)
             self.assertNotEqual(error.exception.connection, None)
 
+    @mock.patch.object(DeviceConnection, "connect", return_value=True)
+    @mock.patch.object(
+        app_settings,
+        "CONNECTORS",
+        app_settings.DEFAULT_CONNECTORS
+        + (("openwisp_controller.connection.tests.utils.CustomSsh", "Custom SSH"),),
+    )
+    def test_get_working_connection_custom_ssh_connector(self, mocked_connect):
+        org = self._get_org()
+        device = self._create_device(organization=org)
+        self._create_config(device=device)
+        self._create_device_connection(
+            device=device,
+            credentials=self._create_credentials(
+                organization=org,
+                name="snmp",
+                connector=app_settings.DEFAULT_CONNECTORS[1][0],
+                params={"community": "public", "agent": "my-agent", "port": 161},
+            ),
+            is_working=True,
+        )
+        custom_credentials = self._create_credentials(organization=org, name="custom")
+        # the choices of the connector field are evaluated at import time,
+        # hence the custom connector is set bypassing model validation
+        Credentials.objects.filter(pk=custom_credentials.pk).update(
+            connector="openwisp_controller.connection.tests.utils.CustomSsh"
+        )
+        custom_conn = self._create_device_connection(
+            device=device, credentials=Credentials.objects.get(pk=custom_credentials.pk)
+        )
+
+        with self.subTest("Subclasses of Ssh are used by default"):
+            conn = DeviceConnection.get_working_connection(device)
+            self.assertEqual(conn, custom_conn)
+
+        with self.subTest("Explicit connector restricts the lookup"):
+            with self.assertRaises(NoWorkingDeviceConnectionError) as error:
+                DeviceConnection.get_working_connection(
+                    device, connector=app_settings.DEFAULT_CONNECTORS[0][0]
+                )
+            self.assertIsNone(error.exception.connection)
+
     @mock.patch(_connect_path)
     def test_update_config_task_use_get_working_connection(self, *args):
         device_conn = self._create_device_connection()

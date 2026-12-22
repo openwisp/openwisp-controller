@@ -14,6 +14,7 @@ from ...config.tests.utils import CreateConfigTemplateMixin
 from ...tests.utils import TestAdminMixin
 from .. import settings as app_settings
 from ..admin import BatchCommandAdmin
+from ..connectors.ssh import Ssh
 
 Credentials = load_model("connection", "Credentials")
 DeviceConnection = load_model("connection", "DeviceConnection")
@@ -243,3 +244,7 @@ def _restart_network_command_callable():
 
 def _uci_show_command_callable(config):
     return f"uci show {config}"
+
+
+class CustomSsh(Ssh):
+    """Importable SSH-based connector used to emulate custom connectors."""
