@@ -133,6 +133,22 @@ the ``with_geo`` (e.g. true or false).
 
     GET /api/v1/controller/device/?with_geo={with_geo}
 
+You can filter a list of devices linked to an IPAM IP address (via VPN
+client or subnet division index) using the ``ip_address`` (IPv4/IPv6
+address or IPAM IP address UUID).
+
+.. code-block:: text
+
+    GET /api/v1/controller/device/?ip_address={ip_address}
+
+You can filter a list of devices linked to an IPAM subnet (via VPN client,
+VPN server subnet, or subnet division index, including master subnets)
+using the ``subnet`` (CIDR notation or IPAM subnet UUID).
+
+.. code-block:: text
+
+    GET /api/v1/controller/device/?subnet={subnet}
+
 You can filter a list of devices based on their creation time using the
 ``creation_time``.
 
