@@ -1,4 +1,5 @@
 import logging
+from shlex import quote
 
 from packaging import version
 
@@ -11,7 +12,7 @@ class OpenWrt(Ssh):
     def update_config(self):
         try:
             output, exit_code = self.exec_command(
-                # "openwisp_config" for backword compatibility
+                # "openwisp_config" for backward compatibility
                 "(openwisp-config --version || openwisp_config --version) 2>/dev/null"
             )
         except Exception as error:
@@ -47,7 +48,8 @@ class OpenWrt(Ssh):
 
     def change_password(self, password, confirm_password, user="root"):
         return self.exec_command(
-            f'echo -e "{password}\n{confirm_password}" | passwd {user}'
+            f"printf '%s\\n%s\\n' {quote(password)} {quote(confirm_password)} "
+            f"| passwd {quote(user)}"
         )
 
 

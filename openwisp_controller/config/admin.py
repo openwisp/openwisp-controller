@@ -9,10 +9,10 @@ from django.contrib import admin, messages
 from django.contrib.admin import helpers
 from django.contrib.admin.actions import delete_selected
 from django.contrib.admin.models import ADDITION, LogEntry
-from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import (
     FieldDoesNotExist,
     ObjectDoesNotExist,
+    PermissionDenied,
     ValidationError,
 )
 from django.db import models
@@ -38,6 +38,7 @@ from openwisp_users.admin import OrganizationAdmin
 from openwisp_users.multitenancy import MultitenantOrgFilter
 from openwisp_utils.admin import (
     AlwaysHasChangedMixin,
+    BlockDeleteAllowCascadeMixin,
     CopyableFieldsAdmin,
     TimeReadonlyAdminMixin,
 )
@@ -317,7 +318,10 @@ class BaseConfigAdmin(BaseAdmin):
         )
 
     def download_view(self, request, pk):
-        instance = get_object_or_404(self.model, pk=pk)
+        instance = self._get_instance(request, pk)
+        return self.get_download_response(instance)
+
+    def get_download_response(self, instance):
         if hasattr(instance, "generate"):
             config = instance
         elif hasattr(instance, "config"):
@@ -332,9 +336,15 @@ class BaseConfigAdmin(BaseAdmin):
         )
 
     def context_view(self, request, pk):
-        instance = get_object_or_404(self.model, pk=pk)
+        instance = self._get_instance(request, pk)
         context = json.dumps(instance.get_context())
         return HttpResponse(context, content_type="application/json")
+
+    def _get_instance(self, request, pk):
+        instance = get_object_or_404(self.get_queryset(request), pk=pk)
+        if not self.has_view_permission(request, instance):
+            raise PermissionDenied
+        return instance
 
 
 class BaseForm(forms.ModelForm):
@@ -541,6 +551,8 @@ class DeviceAdmin(MultitenantAdminMixin, BaseConfigAdmin, CopyableFieldsAdmin):
         "model",
         "os",
         "system",
+        "last_ip",
+        "management_ip",
         "devicelocation__location__address",
     ]
     readonly_fields = ["last_ip", "uuid"]
@@ -609,7 +621,69 @@ class DeviceAdmin(MultitenantAdminMixin, BaseConfigAdmin, CopyableFieldsAdmin):
         perm = super().has_delete_permission(request)
         if not obj:
             return perm
+        if BlockDeleteAllowCascadeMixin.is_admin_cascade_delete_request(self, request):
+            self._add_active_device_delete_warning(request, obj)
+            return perm
         return perm and obj.is_deactivated()
+
+    def _add_active_device_delete_warning(self, request, obj):
+        if getattr(request, "_active_device_delete_warning_checked", False):
+            return
+        resolver_match = getattr(request, "resolver_match", None)
+        url_name = getattr(resolver_match, "url_name", None)
+        opts = Organization._meta
+        organization_delete_url_name = f"{opts.app_label}_{opts.model_name}_delete"
+        organization_changelist_url_name = (
+            f"{opts.app_label}_{opts.model_name}_changelist"
+        )
+        active_organizations = 0
+        if request.method == "GET" and url_name == organization_delete_url_name:
+            request._active_device_delete_warning_checked = True
+            active_organizations = (
+                Device.objects.filter(
+                    organization_id=obj.organization_id,
+                    _is_deactivated=False,
+                )
+                .values("organization_id")
+                .distinct()
+                .count()
+            )
+        elif (
+            url_name == organization_changelist_url_name
+            and request.POST.get("action") == "delete_selected"
+            and not request.POST.get("post")
+        ):
+            request._active_device_delete_warning_checked = True
+            organizations = self.admin_site.get_model_admin(Organization).get_queryset(
+                request
+            )
+            active_organizations = (
+                Device.objects.filter(
+                    organization_id__in=organizations.filter(
+                        pk__in=request.POST.getlist(helpers.ACTION_CHECKBOX_NAME)
+                    ),
+                    _is_deactivated=False,
+                )
+                .values("organization_id")
+                .distinct()
+                .count()
+            )
+        if not active_organizations:
+            return
+        self.message_user(
+            request,
+            ngettext_lazy(
+                "This organization contains active devices. It is highly "
+                "recommended to deactivate them before deleting the organization "
+                "to ensure sensitive configuration data is disposed of safely.",
+                "%(count)d organizations contain active devices. It is highly "
+                "recommended to deactivate them before deleting the organizations "
+                "to ensure sensitive configuration data is disposed of safely.",
+                active_organizations,
+            )
+            % {"count": active_organizations},
+            messages.WARNING,
+        )
 
     def save_form(self, request, form, change):
         self._state_adding = form.instance._state.adding
@@ -1073,7 +1147,7 @@ class TemplateAdmin(MultitenantAdminMixin, BaseConfigAdmin, SystemDefinedVariabl
         "required",
         "created",
     ]
-    search_fields = ["name"]
+    search_fields = ["name", "notes"]
     multitenant_shared_relations = ("vpn",)
     fields = [
         "name",
@@ -1085,6 +1159,7 @@ class TemplateAdmin(MultitenantAdminMixin, BaseConfigAdmin, SystemDefinedVariabl
         "tags",
         "default",
         "required",
+        "notes",
         "system_context",
         "default_values",
         "config",
@@ -1100,12 +1175,9 @@ class TemplateAdmin(MultitenantAdminMixin, BaseConfigAdmin, SystemDefinedVariabl
         user = request.user
 
         def create_log_entry(user, clone):
-            ct = ContentType.objects.get(model="template")
-            LogEntry.objects.log_action(
+            LogEntry.objects.log_actions(
                 user_id=user.id,
-                content_type_id=ct.pk,
-                object_id=clone.pk,
-                object_repr=clone.name,
+                queryset=[clone],
                 action_flag=ADDITION,
             )
 

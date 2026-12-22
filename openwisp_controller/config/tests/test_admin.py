@@ -5,7 +5,7 @@ import os
 from unittest.mock import patch
 from uuid import uuid4
 
-import django
+from django.contrib import admin
 from django.contrib.admin.models import LogEntry
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -13,8 +13,8 @@ from django.core.files.base import ContentFile
 from django.core.management import call_command
 from django.db import IntegrityError
 from django.db.models.signals import post_save
-from django.test import TestCase, TransactionTestCase
-from django.urls import reverse
+from django.test import RequestFactory, TestCase, TransactionTestCase
+from django.urls import resolve, reverse
 from reversion.models import Version
 from swapper import load_model
 
@@ -37,6 +37,7 @@ from .utils import (
     CreateConfigTemplateMixin,
     CreateDeviceGroupMixin,
     CreateDeviceMixin,
+    TestDeviceAdminMixin,
     TestVpnX509Mixin,
 )
 
@@ -53,47 +54,6 @@ User = get_user_model()
 Location = load_model("geo", "Location")
 DeviceLocation = load_model("geo", "DeviceLocation")
 Group = load_model("openwisp_users", "Group")
-
-
-class TestDeviceAdminMixin:
-    _device_params = {
-        "name": "test-device",
-        "hardware_id": "1234",
-        "mac_address": CreateConfigTemplateMixin.TEST_MAC_ADDRESS,
-        "key": CreateConfigTemplateMixin.TEST_KEY,
-        "model": "",
-        "os": "",
-        "notes": "",
-        "config-0-id": "",
-        "config-0-device": "",
-        "config-0-backend": "netjsonconfig.OpenWrt",
-        "config-0-templates": "",
-        "config-0-config": json.dumps({}),
-        "config-0-context": "",
-        "config-TOTAL_FORMS": 1,
-        "config-INITIAL_FORMS": 0,
-        "config-MIN_NUM_FORMS": 0,
-        "config-MAX_NUM_FORMS": 1,
-        # openwisp_controller.connection
-        "deviceconnection_set-TOTAL_FORMS": 0,
-        "deviceconnection_set-INITIAL_FORMS": 0,
-        "deviceconnection_set-MIN_NUM_FORMS": 0,
-        "deviceconnection_set-MAX_NUM_FORMS": 1000,
-        "command_set-TOTAL_FORMS": 0,
-        "command_set-INITIAL_FORMS": 0,
-        "command_set-MIN_NUM_FORMS": 0,
-        "command_set-MAX_NUM_FORMS": 1000,
-    }
-    # WARNING - WATCHOUT
-    # this class attribute is changed dynamically
-    # by other apps which add inlines to DeviceAdmin
-    _additional_params = {}
-
-    def _get_device_params(self, org):
-        p = self._device_params.copy()
-        p.update(self._additional_params)
-        p["organization"] = org.pk
-        return p
 
 
 class TestImportExportMixin:
@@ -293,34 +253,6 @@ class TestAdmin(
     object_model = Device
     object_location_model = DeviceLocation
     maxDiff = None
-    _device_params = {
-        "name": "test-device",
-        "hardware_id": "1234",
-        "mac_address": CreateConfigTemplateMixin.TEST_MAC_ADDRESS,
-        "key": CreateConfigTemplateMixin.TEST_KEY,
-        "model": "",
-        "os": "",
-        "notes": "",
-        "config-0-id": "",
-        "config-0-device": "",
-        "config-0-backend": "netjsonconfig.OpenWrt",
-        "config-0-templates": "",
-        "config-0-config": json.dumps({}),
-        "config-0-context": "",
-        "config-TOTAL_FORMS": 1,
-        "config-INITIAL_FORMS": 0,
-        "config-MIN_NUM_FORMS": 0,
-        "config-MAX_NUM_FORMS": 1,
-        # openwisp_controller.connection
-        "deviceconnection_set-TOTAL_FORMS": 0,
-        "deviceconnection_set-INITIAL_FORMS": 0,
-        "deviceconnection_set-MIN_NUM_FORMS": 0,
-        "deviceconnection_set-MAX_NUM_FORMS": 1000,
-        "command_set-TOTAL_FORMS": 0,
-        "command_set-INITIAL_FORMS": 0,
-        "command_set-MIN_NUM_FORMS": 0,
-        "command_set-MAX_NUM_FORMS": 1000,
-    }
 
     def setUp(self):
         self.client.force_login(self._get_admin())
@@ -348,11 +280,13 @@ class TestAdmin(
             }
         )
         response = self.client.post(path, params)
-        self.assertContains(response, "errors field-templates")
+        self.assertContains(response, 'id="id_config-0-templates_error"')
         # remove conflicting template and ensure doesn't error
         params.update({"config-0-templates": ""})
         response = self.client.post(path, params)
-        self.assertNotContains(response, "errors field-templates", status_code=302)
+        self.assertNotContains(
+            response, 'id="id_config-0-templates_error"', status_code=302
+        )
 
     def test_add_device(self):
         org1 = self._get_org()
@@ -382,13 +316,11 @@ class TestAdmin(
         data = self._get_device_params(org=org1)
         data.update({"group": str(self._create_device_group().pk)})
         self._login()
-        with catch_signal(
-            device_group_changed
-        ) as mocked_device_group_changed, catch_signal(
-            device_name_changed
-        ) as mocked_device_name_changed, catch_signal(
-            management_ip_changed
-        ) as mocked_management_ip_changed:
+        with (
+            catch_signal(device_group_changed) as mocked_device_group_changed,
+            catch_signal(device_name_changed) as mocked_device_name_changed,
+            catch_signal(management_ip_changed) as mocked_management_ip_changed,
+        ):
             self.client.post(path, data)
 
         mocked_device_group_changed.assert_not_called()
@@ -439,6 +371,24 @@ class TestAdmin(
         self._login()
         response = self.client.get(path)
         self.assertIn("Preview", str(response.content))
+
+    def test_template_notes_after_required(self):
+        t = self._create_template(organization=self._get_org())
+        path = reverse(f"admin:{self.app_label}_template_change", args=[t.pk])
+        self._login()
+        response = self.client.get(path)
+        fields = response.context["adminform"].model_admin.fields
+        self.assertEqual(fields[fields.index("required") + 1], "notes")
+
+    def test_template_search_notes(self):
+        t = self._create_template(
+            name="admin-search-template", notes="template searchable notes"
+        )
+        path = reverse(f"admin:{self.app_label}_template_changelist")
+        response = self.client.get(path, {"q": "template searchable notes"})
+        self.assertContains(response, t.name)
+        response = self.client.get(path, {"q": "ZERO-RESULTS-PLEASE"})
+        self.assertNotContains(response, t.name)
 
     def test_vpn_preview_button(self):
         v = self._create_vpn(organization=self._get_org())
@@ -557,6 +507,69 @@ class TestAdmin(
                 data["vpn_inactive"].name,
             ],
         )
+
+    def test_config_download_and_context_views_multitenancy(self):
+        data = self._create_multitenancy_test_env(vpn=True)
+        self.client.force_login(data["operator"])
+        instances = {
+            "device": (data["c1"].device, data["c2"].device),
+            "template": (data["t1"], data["t2"]),
+            "vpn": (data["vpn1"], data["vpn2"]),
+        }
+
+        for model, (managed, unmanaged) in instances.items():
+            with self.subTest(model=model, view="download", organization="managed"):
+                response = self.client.get(
+                    reverse(
+                        f"admin:{self.app_label}_{model}_download", args=[managed.pk]
+                    )
+                )
+                self.assertEqual(response.status_code, 200)
+
+            with self.subTest(model=model, view="download", organization="unmanaged"):
+                response = self.client.get(
+                    reverse(
+                        f"admin:{self.app_label}_{model}_download", args=[unmanaged.pk]
+                    )
+                )
+                self.assertEqual(response.status_code, 404)
+
+            with self.subTest(model=model, view="context", organization="managed"):
+                response = self.client.get(
+                    reverse(
+                        f"admin:{self.app_label}_{model}_context", args=[managed.pk]
+                    )
+                )
+                self.assertEqual(response.status_code, 200)
+
+            with self.subTest(model=model, view="context", organization="unmanaged"):
+                response = self.client.get(
+                    reverse(
+                        f"admin:{self.app_label}_{model}_context", args=[unmanaged.pk]
+                    )
+                )
+                self.assertEqual(response.status_code, 404)
+
+            with (
+                self.subTest(model=model, permission="denied"),
+                patch.object(
+                    admin.site._registry[managed.__class__],
+                    "has_view_permission",
+                    return_value=False,
+                ),
+            ):
+                response = self.client.get(
+                    reverse(
+                        f"admin:{self.app_label}_{model}_download", args=[managed.pk]
+                    )
+                )
+                self.assertEqual(response.status_code, 403)
+                response = self.client.get(
+                    reverse(
+                        f"admin:{self.app_label}_{model}_context", args=[managed.pk]
+                    )
+                )
+                self.assertEqual(response.status_code, 403)
 
     def test_vpn_organization_fk_autocomplete_view(self):
         data = self._create_multitenancy_test_env()
@@ -806,9 +819,10 @@ class TestAdmin(
         dg2.templates.add(t2)
         data = self._get_device_params(org=org)
         data.update(group=str(dg1.pk))
-        with catch_signal(post_save) as mock_post_save, catch_signal(
-            device_group_changed
-        ) as device_group_changed_mock:
+        with (
+            catch_signal(post_save) as mock_post_save,
+            catch_signal(device_group_changed) as device_group_changed_mock,
+        ):
             self.client.post(
                 reverse(f"admin:{self.app_label}_device_add"), data, follow=True
             )
@@ -1092,11 +1106,13 @@ class TestAdmin(
             Config, "clean_templates", side_effect=ValidationError("test")
         ):
             response = self.client.post(path, params)
-        self.assertContains(response, "errors field-templates")
+        self.assertContains(response, 'id="id_config-0-templates_error"')
         # remove conflicting template and ensure doesn't error
         params["config-0-templates"] = ""
         response = self.client.post(path, params)
-        self.assertNotContains(response, "errors field-templates", status_code=302)
+        self.assertNotContains(
+            response, 'id="id_config-0-templates_error"', status_code=302
+        )
 
     def test_change_device_required_template(self):
         o = self._get_org()
@@ -1312,12 +1328,14 @@ class TestAdmin(
         params = self._get_device_params(org=self._get_org())
         params.update({"name": "test-device", "config-0-templates": str(t.pk)})
         response = self.client.post(path, params)
-        self.assertNotContains(response, "errors field-templates", status_code=302)
+        self.assertNotContains(
+            response, 'id="id_config-0-templates_error"', status_code=302
+        )
         self.assertEqual(Device.objects.filter(name="test-device").count(), 1)
 
     def test_preview_device_config_empty_id(self):
         path = reverse(f"admin:{self.app_label}_device_preview")
-        config = json.dumps({"general": {"descripion": "id: {{ id }}"}})
+        config = json.dumps({"general": {"description": "id: {{ id }}"}})
         data = {
             "id": "",
             "name": "test-empty-id",
@@ -1511,7 +1529,7 @@ class TestAdmin(
             }
         )
         response = self.client.post(path, params)
-        self.assertContains(response, "errors field-backend")
+        self.assertContains(response, 'id="id_config-0-backend_error"')
 
     def test_default_device_backend(self):
         path = reverse(f"admin:{self.app_label}_device_add")
@@ -1526,12 +1544,24 @@ class TestAdmin(
         self.assertContains(response, '<option value="netjsonconfig.OpenWisp" selected')
 
     def test_device_search(self):
-        d = self._create_device(name="admin-search-test")
+        d = self._create_device(
+            name="admin-search-test",
+            last_ip="192.0.2.1",
+            management_ip="198.51.100.1",
+        )
         path = reverse(f"admin:{self.app_label}_device_changelist")
         response = self.client.get(path, {"q": str(d.pk.hex)})
         self.assertContains(response, "admin-search-test")
         response = self.client.get(path, {"q": "ZERO-RESULTS-PLEASE"})
         self.assertNotContains(response, "admin-search-test")
+
+        for field, ip_address in {
+            "last_ip": d.last_ip,
+            "management_ip": d.management_ip,
+        }.items():
+            with self.subTest(field=field):
+                response = self.client.get(path, {"q": ip_address})
+                self.assertContains(response, "admin-search-test")
 
         with self.subTest("test device location search"):
             response = self.client.get(path, {"q": "Estonia"})
@@ -1625,43 +1655,22 @@ class TestAdmin(
         }
         response = self.client.post(path, data)
         response_html = response.content.decode("utf8")
-        self.assertTrue(
-            any(
-                [
-                    "cid &#39;{0}&#39;".format(str(d.id)) in response_html,
-                    # django >= 3.0
-                    "cid &#x27;{0}&#x27;".format(str(d.id)) in response_html,
-                ]
-            )
-        )
-        self.assertTrue(
-            any(
-                [
-                    "ckey &#39;{0}&#39;".format(str(d.key)) in response_html,
-                    # django >= 3.0
-                    "ckey &#x27;{0}&#x27;".format(str(d.key)) in response_html,
-                ]
-            )
-        )
-        self.assertTrue(
-            any(
-                [
-                    "cname &#39;{0}&#39;".format(str(d.name)) in response_html,
-                    # django >= 3.0
-                    "cname &#x27;{0}&#x27;".format(str(d.name)) in response_html,
-                ]
-            )
-        )
+        self.assertIn("cid &#x27;{0}&#x27;".format(str(d.id)), response_html)
+        self.assertIn("ckey &#x27;{0}&#x27;".format(str(d.key)), response_html)
+        self.assertIn("cname &#x27;{0}&#x27;".format(str(d.name)), response_html)
 
     def test_download_vpn_config(self):
         v = self._create_vpn()
         path = reverse(f"admin:{self.app_label}_vpn_download", args=[v.pk])
         # First request warms up the cache
-        with patch.object(
-            Vpn, "generate", return_value=v.generate()
-        ) as mocked_generate, patch.object(
-            Vpn, "get_cached_configuration", return_value=v.get_cached_configuration()
-        ) as mocked_get_cached_configuration:
+        with (
+            patch.object(Vpn, "generate", return_value=v.generate()) as mocked_generate,
+            patch.object(
+                Vpn,
+                "get_cached_configuration",
+                return_value=v.get_cached_configuration(),
+            ) as mocked_get_cached_configuration,
+        ):
             response = self.client.get(path)
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.get("content-type"), "application/octet-stream")
@@ -1669,11 +1678,14 @@ class TestAdmin(
             mocked_get_cached_configuration.assert_called_once()
 
         # Second request uses the cached config
-        with patch.object(
-            Vpn, "generate", return_value=v.generate()
-        ) as mocked_generate, patch.object(
-            Vpn, "get_cached_configuration", return_value=v.get_cached_configuration()
-        ) as mocked_get_cached_configuration:
+        with (
+            patch.object(Vpn, "generate", return_value=v.generate()) as mocked_generate,
+            patch.object(
+                Vpn,
+                "get_cached_configuration",
+                return_value=v.get_cached_configuration(),
+            ) as mocked_get_cached_configuration,
+        ):
             response = self.client.get(path)
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.get("content-type"), "application/octet-stream")
@@ -1853,15 +1865,7 @@ class TestAdmin(
         }
         response = self.client.post(path, data)
         response_html = response.content.decode("utf8")
-        self.assertTrue(
-            any(
-                [
-                    "option interval &#39;60&#39;" in response_html,
-                    # django >= 3.0
-                    "option interval &#x27;60&#x27;" in response_html,
-                ]
-            )
-        )
+        self.assertIn("option interval &#x27;60&#x27;", response_html)
 
     def test_context_device(self):
         device = self._create_device()
@@ -2332,12 +2336,7 @@ class TestAdmin(
         path = reverse(f"admin:{self.app_label}_device_change", args=[config.device.pk])
         for i in range(count):
             self._create_template(name=f"template-{i}")
-        expected_count = 22
-        if django.VERSION < (5, 2):
-            # In django version < 5.2, there is an extra SAVEPOINT query
-            # leading to extra RELEASE SAVEPOINT query, thus 2 extra queries
-            expected_count += 2
-        with self.assertNumQueries(expected_count):
+        with self.assertNumQueries(22):
             # contains 20 queries for fetching normal device data
             response = self.client.get(path)
             # contains 2 queries, 1 for fetching organization
@@ -2863,6 +2862,135 @@ class TestTransactionAdmin(
                 template2.refresh_from_db()
                 self.assertEqual(template2.default_values["ifname"], "eth3")
                 mocked_signal.assert_called_once()
+
+    def test_delete_organization_with_active_device(self):
+        org = self._create_org(name="organization-delete", slug="organization-delete")
+        first_device = self._create_device(organization=org)
+        second_device = self._create_device(
+            name="second-device",
+            organization=org,
+            mac_address="00:11:22:33:44:56",
+        )
+        url = reverse(
+            f"admin:{org._meta.app_label}_{org._meta.model_name}_delete",
+            args=[org.pk],
+        )
+        warning = (
+            "This organization contains active devices. It is highly recommended "
+            "to deactivate them before deleting the organization to ensure "
+            "sensitive configuration data is disposed of safely."
+        )
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(
+            response, "your account doesn't have permission to delete"
+        )
+        self.assertContains(response, warning, count=1)
+        response = self.client.post(url, {"post": "yes"}, follow=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(org.__class__.objects.filter(pk=org.pk).exists())
+        self.assertFalse(Device.objects.filter(pk=first_device.pk).exists())
+        self.assertFalse(Device.objects.filter(pk=second_device.pk).exists())
+
+    def test_delete_organization_with_deactivated_device(self):
+        org = self._create_org(name="organization-delete", slug="organization-delete")
+        device = self._create_device(organization=org)
+        device.deactivate()
+        url = reverse(
+            f"admin:{org._meta.app_label}_{org._meta.model_name}_delete",
+            args=[org.pk],
+        )
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "This organization contains active devices.")
+        response = self.client.post(url, {"post": "yes"}, follow=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(org.__class__.objects.filter(pk=org.pk).exists())
+        self.assertFalse(Device.objects.filter(pk=device.pk).exists())
+
+    def test_delete_organizations_with_multiple_active_devices(self):
+        first_org = self._create_org(name="first-organization", slug="first-org")
+        second_org = self._create_org(name="second-organization", slug="second-org")
+        first_device = self._create_device(organization=first_org)
+        second_device = self._create_device(
+            name="second-device",
+            organization=second_org,
+            mac_address="00:11:22:33:44:56",
+        )
+        url = reverse(
+            f"admin:{first_org._meta.app_label}_{first_org._meta.model_name}_changelist"
+        )
+        data = {
+            "action": "delete_selected",
+            "_selected_action": [first_org.pk, second_org.pk],
+        }
+        warning = (
+            "2 organizations contain active devices. It is highly recommended to "
+            "deactivate them before deleting the organizations to ensure sensitive "
+            "configuration data is disposed of safely."
+        )
+        response = self.client.post(url, data)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, warning, count=1)
+        response = self.client.post(url, {**data, "post": "yes"}, follow=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(first_org.__class__.objects.filter(pk=first_org.pk).exists())
+        self.assertFalse(second_org.__class__.objects.filter(pk=second_org.pk).exists())
+        self.assertFalse(Device.objects.filter(pk=first_device.pk).exists())
+        self.assertFalse(Device.objects.filter(pk=second_device.pk).exists())
+
+    def test_organization_delete_warning_uses_authorized_organizations(self):
+        first_org = self._create_org(name="first-organization", slug="first-org")
+        second_org = self._create_org(name="second-organization", slug="second-org")
+        first_device = self._create_device(organization=first_org)
+        self._create_device(
+            name="second-device",
+            organization=second_org,
+            mac_address="00:11:22:33:44:56",
+        )
+        user = self._create_operator(organizations=[first_org])
+        url = reverse(
+            f"admin:{first_org._meta.app_label}_{first_org._meta.model_name}_changelist"
+        )
+        request = RequestFactory().post(
+            url,
+            {
+                "action": "delete_selected",
+                "_selected_action": [first_org.pk, second_org.pk],
+            },
+        )
+        request.resolver_match = resolve(url)
+        request.user = user
+        device_admin = admin.site.get_model_admin(Device)
+        with patch.object(device_admin, "message_user") as message_user:
+            device_admin._add_active_device_delete_warning(request, first_device)
+        message = str(message_user.call_args.args[1])
+        self.assertIn("This organization contains active devices.", message)
+        self.assertNotIn("organizations contain active devices.", message)
+
+    def test_organization_delete_warning_is_checked_once(self):
+        org = self._create_org(name="organization-delete", slug="organization-delete")
+        first_device = self._create_device(organization=org)
+        second_device = self._create_device(
+            name="second-device",
+            organization=org,
+            mac_address="00:11:22:33:44:56",
+        )
+        first_device.deactivate()
+        second_device.deactivate()
+        url = reverse(
+            f"admin:{org._meta.app_label}_{org._meta.model_name}_delete",
+            args=[org.pk],
+        )
+        request = RequestFactory().get(url)
+        request.resolver_match = resolve(url)
+        device_admin = admin.site.get_model_admin(Device)
+        with patch.object(
+            Device.objects, "filter", wraps=Device.objects.filter
+        ) as filter_:
+            device_admin._add_active_device_delete_warning(request, first_device)
+            device_admin._add_active_device_delete_warning(request, second_device)
+        self.assertEqual(filter_.call_count, 1)
 
 
 class TestDeviceGroupAdmin(

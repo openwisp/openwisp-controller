@@ -24,10 +24,29 @@ class Migration(migrations.Migration):
                 verbose_name="expiration date",
             ),
         ),
+        migrations.CreateModel(
+            name="ApiKey",
+            fields=[],
+            options={
+                "proxy": True,
+                "indexes": [],
+                "constraints": [],
+                "verbose_name": "API key",
+                "verbose_name_plural": "API keys",
+            },
+            bases=("authtoken.token",),
+        ),
         migrations.AddIndex(
             model_name="user",
             index=models.Index(
                 fields=["is_active", "expiration_date"], name="user_active_expiry_idx"
+            ),
+        ),
+        migrations.AlterField(
+            model_name="organizationuser",
+            name="is_admin",
+            field=models.BooleanField(
+                default=False, verbose_name="Organization manager"
             ),
         ),
     ]

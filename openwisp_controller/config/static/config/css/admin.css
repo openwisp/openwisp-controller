@@ -196,8 +196,9 @@ input.readonly {
 #device_form #id_system {
   width: 610px;
 }
-#device_form #id_notes {
-  height: 42px;
+#device_form #id_notes,
+#template_form #id_notes {
+  height: 73px;
 }
 #config-group .field-status .help div {
   white-space: pre;
@@ -357,6 +358,14 @@ button.show-sc {
 #main .form-row.field-location .item-label {
   bottom: -7px;
 }
+#main .device-location-estimated.warning {
+  padding: 15px 15px 15px 35px;
+  background-position: 17px 17px;
+  margin-bottom: 0;
+}
+#device_form .messagelist.map {
+  display: none;
+}
 #main .field-management_ip .readonly {
   padding: 7px 0px;
   display: inline-block;
@@ -373,7 +382,7 @@ button.show-sc {
   max-height: 10em;
   padding: 0.5em;
   overflow: auto;
-  background-color: var(--ow-color-primary-light);
+  background-color: var(--message-error-bg);
 }
 
 @media (max-width: 767px) {

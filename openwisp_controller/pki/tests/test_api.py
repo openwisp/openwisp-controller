@@ -1,4 +1,6 @@
-from django.test import TestCase
+from cryptography import x509
+from cryptography.hazmat.backends import default_backend
+from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 from packaging.version import parse as parse_version
 from rest_framework import VERSION as REST_FRAMEWORK_VERSION
@@ -51,10 +53,23 @@ class TestPkiApi(
         self.assertEqual(Ca.objects.count(), 0)
         path = reverse("pki_api:ca_list")
         data = self._ca_data
-        with self.assertNumQueries(3):
-            r = self.client.post(path, data, content_type="application/json")
-        self.assertEqual(r.status_code, 201)
-        self.assertEqual(Ca.objects.count(), 1)
+
+        with self.subTest("Organization omitted"):
+            missing_organization = data.copy()
+            missing_organization.pop("organization")
+            r = self.client.post(
+                path, missing_organization, content_type="application/json"
+            )
+            self.assertEqual(r.status_code, 400)
+            self.assertEqual(r.data["organization"][0].code, "required")
+            self.assertFalse(Ca.objects.exists())
+
+        with self.subTest("Shared CA requested explicitly"):
+            with self.assertNumQueries(3):
+                r = self.client.post(path, data, content_type="application/json")
+            self.assertEqual(r.status_code, 201)
+            self.assertEqual(Ca.objects.count(), 1)
+            self.assertIsNone(Ca.objects.get().organization_id)
 
     def test_ca_post_with_extensions_field(self):
         self.assertEqual(Ca.objects.count(), 0)
@@ -149,6 +164,27 @@ class TestPkiApi(
             r = self.client.get(path)
         self.assertEqual(r.status_code, 200)
 
+    def test_crl_download_api_multitenancy(self):
+        org1 = self._create_org(name="org1")
+        org2 = self._create_org(name="org2")
+        ca1 = self._create_ca(name="ca1", organization=org1)
+        ca2 = self._create_ca(name="ca2", organization=org2)
+        shared_ca = self._create_ca(name="shared", organization=None)
+        operator = self._create_operator(organizations=[org1])
+        self.client.force_login(operator)
+
+        with self.subTest("CA of managed organization"):
+            r = self.client.get(reverse("pki_api:crl_download", args=[ca1.pk]))
+            self.assertEqual(r.status_code, 200)
+
+        with self.subTest("CA of other organization"):
+            r = self.client.get(reverse("pki_api:crl_download", args=[ca2.pk]))
+            self.assertEqual(r.status_code, 404)
+
+        with self.subTest("shared CA"):
+            r = self.client.get(reverse("pki_api:crl_download", args=[shared_ca.pk]))
+            self.assertEqual(r.status_code, 200)
+
     def test_ca_delete_api(self):
         ca1 = self._create_ca(name="ca1", organization=self._get_org())
         path = reverse("pki_api:ca_detail", args=[ca1.pk])
@@ -161,7 +197,7 @@ class TestPkiApi(
         ca1 = self._create_ca(name="ca1", organization=self._get_org())
         old_serial_num = ca1.serial_number
         path = reverse("pki_api:ca_renew", args=[ca1.pk])
-        with self.assertNumQueries(4):
+        with self.assertNumQueries(7):
             r = self.client.post(path)
         ca1.refresh_from_db()
         self.assertEqual(r.status_code, 200)
@@ -244,35 +280,10 @@ class TestPkiApi(
         self.assertEqual(r.data["id"], cert1.pk)
         self.assertEqual(r.data["extensions"], [])
 
-    def test_cert_put_api(self):
-        cert1 = self._create_cert(name="cert1")
-        org2 = self._create_org()
-        path = reverse("pki_api:cert_detail", args=[cert1.pk])
-        data = {
-            "name": "cert1-change",
-            "organization": org2.pk,
-            "notes": "new-notes",
-        }
-        with self.assertNumQueries(10):
-            r = self.client.put(path, data, content_type="application/json")
-        self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.data["name"], "cert1-change")
-        self.assertEqual(r.data["organization"], org2.pk)
-        self.assertEqual(r.data["notes"], "new-notes")
-
-    def test_cert_patch_api(self):
-        cert1 = self._create_cert(name="cert1")
-        path = reverse("pki_api:cert_detail", args=[cert1.pk])
-        data = {"name": "cert1-change"}
-        with self.assertNumQueries(8):
-            r = self.client.patch(path, data, content_type="application/json")
-        self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.data["name"], "cert1-change")
-
     def test_cert_delete_api(self):
         cert1 = self._create_cert(name="cert1")
         path = reverse("pki_api:cert_detail", args=[cert1.pk])
-        with self.assertNumQueries(6):
+        with self.assertNumQueries(5):
             r = self.client.delete(path)
         self.assertEqual(r.status_code, 204)
         self.assertEqual(Cert.objects.count(), 0)
@@ -284,28 +295,6 @@ class TestPkiApi(
             r = self.client.get(path)
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.data["ca"], cert1.ca.id)
-
-    def test_post_cert_renew_api(self):
-        cert1 = self._create_cert(name="cert1")
-        old_serial_num = cert1.serial_number
-        path = reverse("pki_api:cert_renew", args=[cert1.pk])
-        with self.assertNumQueries(5):
-            r = self.client.post(path)
-        self.assertEqual(r.status_code, 200)
-        cert1.refresh_from_db()
-        self.assertNotEqual(cert1.serial_number, old_serial_num)
-        self.assertNotEqual(r.data["serial_number"], old_serial_num)
-
-    def test_post_cert_revoke_api(self):
-        cert1 = self._create_cert(name="cert1")
-        self.assertFalse(cert1.revoked)
-        path = reverse("pki_api:cert_revoke", args=[cert1.pk])
-        with self.assertNumQueries(4):
-            r = self.client.post(path)
-        cert1.refresh_from_db()
-        self.assertEqual(r.status_code, 200)
-        self.assertTrue(cert1.revoked)
-        self.assertTrue(r.data["revoked"])
 
     @capture_any_output()
     def test_bearer_authentication(self):
@@ -368,3 +357,83 @@ class TestPkiApi(
                 HTTP_AUTHORIZATION=f"Bearer {token}",
             )
             self.assertEqual(response.status_code, 200)
+
+
+class TestTransactionPkiApi(
+    AssertNumQueriesSubTestMixin,
+    TestAdminMixin,
+    TestPkiMixin,
+    TestOrganizationMixin,
+    AuthenticationMixin,
+    TransactionTestCase,
+):
+    def setUp(self):
+        super().setUp()
+        self._login()
+
+    def test_cert_put_api(self):
+        cert1 = self._create_cert(name="cert1")
+        org2 = self._create_org()
+        path = reverse("pki_api:cert_detail", args=[cert1.pk])
+        data = {
+            "name": "cert1-change",
+            "organization": org2.pk,
+            "notes": "new-notes",
+        }
+        with self.assertNumQueries(10):
+            r = self.client.put(path, data, content_type="application/json")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.data["name"], "cert1-change")
+        self.assertEqual(r.data["organization"], org2.pk)
+        self.assertEqual(r.data["notes"], "new-notes")
+
+    def test_cert_patch_api(self):
+        cert1 = self._create_cert(name="cert1")
+        path = reverse("pki_api:cert_detail", args=[cert1.pk])
+        data = {"name": "cert1-change"}
+        with self.assertNumQueries(8):
+            r = self.client.patch(path, data, content_type="application/json")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.data["name"], "cert1-change")
+
+    def test_post_cert_renew_api(self):
+        cert1 = self._create_cert(name="cert1")
+        old_serial_num = cert1.serial_number
+        path = reverse("pki_api:cert_renew", args=[cert1.pk])
+        with self.assertNumQueries(9):
+            r = self.client.post(path)
+        self.assertEqual(r.status_code, 200)
+        cert1.refresh_from_db()
+        self.assertNotEqual(cert1.serial_number, old_serial_num)
+        self.assertNotEqual(r.data["serial_number"], old_serial_num)
+
+    def test_post_cert_revoke_api(self):
+        cert1 = self._create_cert(name="cert1")
+        self.assertFalse(cert1.revoked)
+        path = reverse("pki_api:cert_revoke", args=[cert1.pk])
+        with self.assertNumQueries(7):
+            r = self.client.post(path)
+        cert1.refresh_from_db()
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(cert1.revoked)
+        self.assertTrue(r.data["revoked"])
+
+    def test_post_revoked_cert_renew_api(self):
+        cert1 = self._create_cert(name="cert1")
+        old_serial_num = cert1.serial_number
+        revoke_path = reverse("pki_api:cert_revoke", args=[cert1.pk])
+        r = self.client.post(revoke_path)
+        self.assertEqual(r.status_code, 200)
+        crl = x509.load_pem_x509_crl(cert1.ca.crl, default_backend())
+        revoked_serials = [cert.serial_number for cert in crl]
+        self.assertIn(int(old_serial_num), revoked_serials)
+        renew_path = reverse("pki_api:cert_renew", args=[cert1.pk])
+        r = self.client.post(renew_path)
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(str(r.data[0]), "Cannot renew a revoked certificate.")
+        cert1.refresh_from_db()
+        self.assertEqual(int(cert1.serial_number), int(old_serial_num))
+        self.assertTrue(cert1.revoked)
+        crl = x509.load_pem_x509_crl(cert1.ca.crl, default_backend())
+        revoked_serials = [cert.serial_number for cert in crl]
+        self.assertIn(int(old_serial_num), revoked_serials)

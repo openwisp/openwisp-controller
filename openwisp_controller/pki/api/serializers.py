@@ -73,12 +73,6 @@ class CaListSerializer(BaseListSerializer):
         ]
         read_only_fields = ["created", "modified"]
         extra_kwargs = {
-            # In DRF 3.16+, nullable fields that are part of a unique constraint
-            # automatically get `default: None`, which can cause validation issues.
-            # Setting the default to `serializers.empty` ensures DRF does not treat
-            # these fields as both required and having a default value, avoiding
-            # conflicts.
-            "organization": {"required": True, "default": serializers.empty},
             "common_name": {"default": "", "required": False},
             "key_length": {"initial": "2048"},
             "digest": {"initial": "sha256"},
@@ -98,6 +92,7 @@ def get_ca_detail_fields(fields):
 
 class CaDetailSerializer(BaseSerializer):
     extensions = serializers.JSONField(read_only=True)
+    common_name = serializers.CharField(read_only=True)
 
     class Meta:
         model = Ca
@@ -181,6 +176,7 @@ def get_cert_detail_fields(fields):
 
 class CertDetailSerializer(BaseSerializer):
     extensions = serializers.JSONField(read_only=True)
+    common_name = serializers.CharField(read_only=True)
 
     class Meta:
         model = Cert

@@ -3,6 +3,23 @@ Developer Installation Instructions
 
 .. include:: ../partials/developer-docs.rst
 
+The following diagram illustrates the role of the Controller module within
+the OpenWISP architecture.
+
+.. figure:: ../images/architecture-v2-openwisp-controller.png
+    :target: ../../_images/architecture-v2-openwisp-controller.png
+    :align: center
+    :alt: OpenWISP Architecture: Controller module
+
+    **OpenWISP Architecture: highlighted controller module**
+
+.. important::
+
+    For an enhanced viewing experience, open the image above in a new
+    browser tab.
+
+    Refer to :doc:`/general/architecture` for more information.
+
 .. contents:: **Table of Contents**:
     :depth: 2
     :local:
@@ -10,7 +27,7 @@ Developer Installation Instructions
 Dependencies
 ------------
 
-- Python >= 3.10
+- Python >= 3.11
 - OpenSSL
 
 Installing for Development
@@ -23,13 +40,16 @@ Install the system dependencies:
     sudo apt update
     sudo apt install -y sqlite3 libsqlite3-dev openssl libssl-dev
     sudo apt install -y gdal-bin libproj-dev libgeos-dev libspatialite-dev libsqlite3-mod-spatialite
-    sudo apt install -y chromium-browser
+    # For running E2E Selenium tests (Firefox is the default browser)
+    sudo apt install firefox chromium
 
-Fork and clone the forked repository:
+Fork the `openwisp-controller repository
+<https://github.com/openwisp/openwisp-controller>`_ on GitHub, then clone
+your fork. Replace ``YOUR_GITHUB_USERNAME`` with your GitHub username:
 
 .. code-block:: shell
 
-    git clone git://github.com/<your_fork>/openwisp-controller
+    git clone git@github.com:YOUR_GITHUB_USERNAME/openwisp-controller.git
 
 Navigate into the cloned repository:
 
@@ -78,11 +98,12 @@ Create database:
     ./manage.py migrate
     ./manage.py createsuperuser
 
-Launch celery worker (for background jobs):
+Launch celery worker (for background jobs and periodic jobs respectively):
 
 .. code-block:: shell
 
     celery -A openwisp2 worker -l info
+    celery -A openwisp2 beat -l info
 
 Launch development server:
 
@@ -98,6 +119,9 @@ Run tests with (make sure you have the :ref:`selenium dependencies
 .. code-block:: shell
 
     ./runtests
+
+To run a focused Django test, pass its dotted module, class, or method
+path. Run sample app tests separately because they use different models.
 
 Run quality assurance tests with:
 
@@ -126,11 +150,11 @@ To install the latest development version tarball via HTTPs:
 
     pip install https://github.com/openwisp/openwisp-controller/tarball/master
 
-Alternatively you can use the git protocol:
+Alternatively you can install the latest development version from Git:
 
 .. code-block:: shell
 
-    pip install -e git+git://github.com/openwisp/openwisp-controller#egg=openwisp_controller
+    pip install -e git+https://github.com/openwisp/openwisp-controller#egg=openwisp_controller
 
 .. _controller_dev_docker:
 
@@ -173,13 +197,13 @@ If you are incurring in the following exception:
 You need to specify ``SPATIALITE_LIBRARY_PATH`` in your ``settings.py`` as
 explained in `django documentation regarding how to install and configure
 spatialte
-<https://docs.djangoproject.com/en/4.2/ref/contrib/gis/install/spatialite/>`_.
+<https://docs.djangoproject.com/en/5.2/ref/contrib/gis/install/spatialite/>`_.
 
 Having Issues with Other Geospatial Libraries?
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Please refer `troubleshooting issues related to geospatial libraries
-<https://docs.djangoproject.com/en/4.2/ref/contrib/gis/install/#library-environment-settings/>`_.
+<https://docs.djangoproject.com/en/5.2/ref/contrib/gis/install/#library-environment-settings/>`_.
 
 .. important::
 
