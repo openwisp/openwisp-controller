@@ -115,6 +115,7 @@ class TestDeviceAdmin(
         path = reverse(f"admin:{self.config_app_label}_device_change", args=[device.id])
         self.open(path)
         self.hide_loading_overlay()
+        self.wait_for_presence(By.CSS_SELECTOR, "ul.object-tools a#send-command")
         self.wait_for_invisibility(By.CSS_SELECTOR, "ul.object-tools a#send-command")
         device_conn.enabled = True
         device_conn.save()

@@ -122,6 +122,8 @@ function initCommandDropdown($) {
         "input[name^='deviceconnection_set-'][name$='-DELETE']",
       toggleSendCommand,
     );
+    // Rows added or removed without a checkbox change
+    $(document).on("formset:added formset:removed", toggleSendCommand);
   });
 
   $(".object-tools").on("click", "#send-command", function (e) {
