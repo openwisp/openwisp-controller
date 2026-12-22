@@ -686,7 +686,28 @@ HZAAAAgAhZz8ve4sK9Wbopq43Cu2kQDgX4NoA6W+FCmxCKf5AhYIzYQxIqyCazd7MrjCwS""",
             command.full_clean()
         self.assertEqual(
             context_manager.exception.message_dict["device"],
-            ["Device has no enabled connection."],
+            ["Device has no enabled SSH connection."],
+        )
+
+    def test_command_validation_only_non_ssh_connection_enabled(self):
+        dc = self._create_device_connection()
+        dc.enabled = False
+        dc.save()
+        snmp_credentials = self._create_credentials(
+            name="snmp credentials",
+            connector=app_settings.CONNECTORS[1][0],
+            params={"community": "public", "agent": "my-agent", "port": 161},
+            organization=dc.device.organization,
+        )
+        self._create_device_connection(device=dc.device, credentials=snmp_credentials)
+        command = Command(
+            device=dc.device, type="custom", input={"command": "echo test"}
+        )
+        with self.assertRaises(ValidationError) as context_manager:
+            command.full_clean()
+        self.assertEqual(
+            context_manager.exception.message_dict["device"],
+            ["Device has no enabled SSH connection."],
         )
 
     def test_command_validation_deactivated_device(self):
@@ -796,7 +817,7 @@ HZAAAAgAhZz8ve4sK9Wbopq43Cu2kQDgX4NoA6W+FCmxCKf5AhYIzYQxIqyCazd7MrjCwS""",
         command.execute()
         command.refresh_from_db()
         self.assertEqual(command.status, "failed")
-        self.assertIn("No enabled connection available.", command.output)
+        self.assertIn("No enabled SSH connection available.", command.output)
 
     def test_execute_command_failure_connection_failed(self):
         dc = self._create_device_connection()

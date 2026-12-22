@@ -41,6 +41,8 @@ from ..tasks import (
 
 logger = logging.getLogger(__name__)
 
+SSH_CONNECTOR = "openwisp_controller.connection.connectors.ssh.Ssh"
+
 
 def _save_without_resurrecting(instance, update_fields=None):
     """
@@ -299,9 +301,7 @@ class AbstractDeviceConnection(ConnectorMixin, TimeStampedEditableModel):
         self._initial_failure_reason = self.failure_reason
 
     @classmethod
-    def get_working_connection(
-        cls, device, connector="openwisp_controller.connection.connectors.ssh.Ssh"
-    ):
+    def get_working_connection(cls, device, connector=SSH_CONNECTOR):
         # Deactivated devices are not filtered out here on purpose: a device that
         # is still "deactivating" needs one last connection so the cleared
         # configuration can be pushed to it. connect() below refuses fully
@@ -551,8 +551,12 @@ class AbstractCommand(TimeStampedEditableModel):
         connections = self.device.deviceconnection_set
         if not connections.exists():
             raise ValidationError({"device": _("Device has no credentials assigned.")})
-        if not connections.filter(enabled=True).exists():
-            raise ValidationError({"device": _("Device has no enabled connection.")})
+        if not connections.filter(
+            enabled=True, credentials__connector=SSH_CONNECTOR
+        ).exists():
+            raise ValidationError(
+                {"device": _("Device has no enabled SSH connection.")}
+            )
 
     def _verify_command_type_allowed(self):
         """Raises validation error if command type is not allowed."""
@@ -696,7 +700,7 @@ class AbstractCommand(TimeStampedEditableModel):
                 # no enabled connection exists, e.g. it was disabled after
                 # the command was queued
                 if self.connection is None:
-                    self._add_output(gettext("No enabled connection available."))
+                    self._add_output(gettext("No enabled SSH connection available."))
                     return None
         else:
             self.connection.connect()
