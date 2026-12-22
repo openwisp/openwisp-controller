@@ -17,6 +17,10 @@ from .utils import (
 
 logger = logging.getLogger(__name__)
 
+# Sentinel that lets callers distinguish "no scan_ip captured" from a captured
+# None (a device whose last_ip was unset when the scan started).
+_UNSET = object()
+
 
 class EstimatedLocationService:
     def __init__(self, device):
@@ -185,7 +189,7 @@ class EstimatedLocationService:
             content_object_id=self.device.pk, bssid_estimated=True
         ).update(bssid_estimated=False)
 
-    def update_from_bssid(self, coordinates, notify=None, force=False, scan_ip=None):
+    def update_from_bssid(self, coordinates, notify=None, force=False, scan_ip=_UNSET):
         """Create, update, or share an estimated location from BSSID data."""
         if not coordinates or self.device.is_deactivated():
             return False
@@ -200,7 +204,7 @@ class EstimatedLocationService:
                 .select_related("devicelocation__location")
                 .get(pk=self.device.pk)
             )
-            if scan_ip is not None and device.last_ip != scan_ip:
+            if scan_ip is not _UNSET and device.last_ip != scan_ip:
                 logger.info(
                     "Device %s IP changed during BSSID scan, discarding result.",
                     device.pk,

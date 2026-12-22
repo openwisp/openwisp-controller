@@ -1,5 +1,6 @@
 import contextlib
 import importlib
+import json
 import socket
 from datetime import timedelta
 from types import SimpleNamespace
@@ -21,6 +22,7 @@ from swapper import load_model
 from openwisp_controller.config.whois.handlers import connect_whois_handlers
 from openwisp_controller.config.whois.tests.utils import WHOISTransactionMixin
 from openwisp_controller.connection.connectors.exceptions import WifiScanError
+from openwisp_controller.connection.connectors.openwrt.ssh import OpenWrt
 from openwisp_controller.connection.exceptions import NoWorkingDeviceConnectionError
 
 from ....tests.utils import LOCAL_MEMORY_CACHE, TestAdminMixin
@@ -1485,23 +1487,36 @@ class TestBSSIDEstimatedLocation(TestEstimatedLocationMixin, TestGeoMixin, TestC
     def test_task_creates_estimated_location_without_command_history(
         self, mocked_connection, mocked_geolocate, mocked_notify
     ):
-        connection = mock.MagicMock()
-        connection.connector_instance.supports_bssid_scan = True
-        connection.connector_instance.scan_bssids.return_value = [
-            {"bssid": "94:65:2D:AA:BB:01", "signal": -45, "channel": 6},
-            {"bssid": "94:65:2D:AA:BB:02", "signal": -50, "channel": 36},
-            {"bssid": "94:65:2D:AA:BB:03", "signal": -60, "channel": 40},
-        ]
-        mocked_connection.return_value = connection
-        mocked_geolocate.return_value = Point(12.5, 45.5, srid=4326)
-        device = self._create_device(
-            name="bssid-device",
-            mac_address="00:11:22:33:44:55",
-            last_ip="10.0.0.10",
-        )
+        connector = OpenWrt({"username": "root", "password": "password"}, ["127.0.0.1"])
+        status = {"radio0": {"up": True, "disabled": False, "config": {}}}
+        scan = {
+            "results": [
+                {"bssid": "94:65:2D:AA:BB:01", "signal": -45, "channel": 6},
+                {"bssid": "94:65:2D:AA:BB:02", "signal": -50, "channel": 36},
+                {"bssid": "94:65:2D:AA:BB:03", "signal": -60, "channel": 40},
+            ]
+        }
 
-        with self.captureOnCommitCallbacks(execute=True):
-            manage_bssid_estimated_location(device.pk)
+        def exec_command(command, **kwargs):
+            if command == "ubus call network.wireless status":
+                return json.dumps(status), 0
+            if command == 'ubus call iwinfo scan \'{"device":"radio0"}\'':
+                return json.dumps(scan), 0
+            raise AssertionError(f"Unexpected command: {command}")
+
+        with mock.patch.object(connector, "exec_command", side_effect=exec_command):
+            connection = SimpleNamespace(
+                connector_instance=connector, disconnect=lambda: None
+            )
+            mocked_connection.return_value = connection
+            mocked_geolocate.return_value = Point(12.5, 45.5, srid=4326)
+            device = self._create_device(
+                name="bssid-device",
+                mac_address="00:11:22:33:44:55",
+                last_ip="10.0.0.10",
+            )
+            with self.captureOnCommitCallbacks(execute=True):
+                manage_bssid_estimated_location(device.pk)
 
         device_location = DeviceLocation.objects.get(content_object=device)
         location = device_location.location
@@ -1872,6 +1887,24 @@ class TestBSSIDEstimatedLocation(TestEstimatedLocationMixin, TestGeoMixin, TestC
         )
         result = EstimatedLocationService(device).update_from_bssid(
             Point(1, 2, srid=4326), notify=False, force=True, scan_ip="10.0.0.9"
+        )
+        self.assertFalse(result)
+        self.assertFalse(
+            DeviceLocation.objects.filter(content_object_id=device.pk).exists()
+        )
+
+    def test_bssid_result_discarded_when_none_ip_becomes_set_during_scan(self):
+        device = self._create_device(
+            name="none-ip-device",
+            mac_address="00:11:22:33:44:e1",
+            last_ip=None,
+        )
+        device.last_ip = "10.0.0.11"
+        device.save()
+        # scan_ip is a captured None (the device had no IP when the scan began),
+        # not an omitted argument; a None-to-IP change must also discard the result.
+        result = EstimatedLocationService(device).update_from_bssid(
+            Point(1, 2, srid=4326), notify=False, force=True, scan_ip=None
         )
         self.assertFalse(result)
         self.assertFalse(
