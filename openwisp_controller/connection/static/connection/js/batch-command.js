@@ -4,8 +4,11 @@ const DEFAULT_PER_PAGE = 20;
 const FILTERED_REFRESH_DELAY = 1000;
 const DEVICE_URL_PLACEHOLDER = "00000000-0000-0000-0000-000000000000";
 let filteredRefreshTimeout = null;
+let overlayDevice = null;
 
 django.jQuery(function ($) {
+  scrollToCommands();
+  initCommandOverlay($);
   const batchCommandWebSocket = new ReconnectingWebSocket(getWebSocketUrl(), null, {
     debug: false,
     automaticOpen: false,
@@ -28,6 +31,14 @@ django.jQuery(function ($) {
   // exposed so that a reconnect can be triggered from the browser tests
   window.batchCommandWebSocket = batchCommandWebSocket;
 });
+
+function scrollToCommands() {
+  const title = document.getElementById("commands");
+  const params = new URLSearchParams(window.location.search);
+  if (title && (hasActiveFilters() || params.has("page"))) {
+    title.scrollIntoView();
+  }
+}
 
 function getWebSocketUrl() {
   return `${getWebSocketProtocol()}${owControllerApiHost.host}/ws/controller/batch-command/${batchCommandId}`;
@@ -95,22 +106,23 @@ function getStatusLabel(status) {
 }
 
 function handleBatchStatusMessage($, data, websocket) {
+  const status = data.display_status || data.status;
   const $status = $(".field-colored_status .readonly .command-status");
-  if ($status.length && data.status) {
+  if ($status.length && status) {
     $status
       .removeClass()
-      .addClass("command-status " + data.status)
-      .text(getStatusLabel(data.status));
+      .addClass("command-status " + status)
+      .text(getStatusLabel(status));
   }
   updateSkippedDevices($, data);
   updateTotals($, data.affected_devices, data.total_rows);
-  if (data.status) {
+  if (status) {
     announceUpdate(
       $,
       interpolate(
         gettext("Mass command status: %(status)s"),
         {
-          status: getStatusLabel(data.status),
+          status: getStatusLabel(status),
         },
         true,
       ),
@@ -213,6 +225,9 @@ function renderCommand($, data) {
     insertRow($, data);
   }
   // otherwise the row is on another page, the server renders it there
+  if (overlayDevice === String(data.device) && data.id) {
+    loadCommandDetails($, overlayDevice, String(data.id));
+  }
 }
 
 // The server sends the position of newly created results only, the page is
@@ -247,7 +262,6 @@ function updateRow($, $row, data) {
     .addClass("command-status " + data.status)
     .text(getStatusLabel(data.status));
   $row.find(".command-output pre").text(data.output || "-");
-  $row.find("td:last-child").text(data.modified_display || "-");
 }
 
 function insertRow($, data) {
@@ -259,6 +273,9 @@ function insertRow($, data) {
     "data-device-pk": data.device,
     class: rowClass,
   });
+  if (data.id) {
+    $row.attr("data-command-pk", data.id);
+  }
   if (data.is_skipped) {
     $row.append(
       $("<td>").append(
@@ -270,8 +287,8 @@ function insertRow($, data) {
       $("<td>").append(
         $("<a>")
           .attr({
-            href: getDeviceChangeUrl($, data.device),
-            class: "device-link",
+            href: getDeviceChangeUrl($, data.device) + "#command_set-2-group",
+            class: "device-link view-command-output",
           })
           .text(data.device_name),
       ),
@@ -289,7 +306,20 @@ function insertRow($, data) {
       .addClass("command-output")
       .append($("<pre>").text(data.output || "-")),
   );
-  $row.append($("<td>").text(data.modified_display || "-"));
+  if (data.is_skipped) {
+    $row.append($("<td>").text("-"));
+  } else {
+    $row.append(
+      $("<td>").append(
+        $("<a>")
+          .attr({
+            href: getDeviceChangeUrl($, data.device) + "#command_set-2-group",
+            class: "view-command-output",
+          })
+          .text(gettext("View Full Output")),
+      ),
+    );
+  }
   $tableBody.append($row);
 }
 
@@ -325,7 +355,9 @@ function renderPagination($, totalRows) {
   params.delete("page");
   const baseQuery = params.toString();
   const buildHref = function (page) {
-    return "?" + (baseQuery ? baseQuery + "&page=" + page : "page=" + page);
+    return (
+      "?" + (baseQuery ? baseQuery + "&page=" + page : "page=" + page) + "#commands"
+    );
   };
   const $stepLinks = $("<span>").addClass("step-links");
   if (currentPage > 1) {
@@ -356,12 +388,111 @@ function renderPagination($, totalRows) {
   $("<div>").addClass("pagination").append($stepLinks).appendTo(".results-container");
 }
 
+function initCommandOverlay($) {
+  const $overlay = $("#command-overlay");
+  $("#result_list").on("click", ".view-command-output", function (event) {
+    event.preventDefault();
+    const $row = $(this).closest("tr");
+    openCommandOverlay(
+      $,
+      String($row.data("device-pk")),
+      String($row.data("command-pk")),
+      $row.find(".device-link").text(),
+    );
+  });
+  $overlay.on("click", function (event) {
+    if (event.target === this) {
+      closeCommandOverlay($);
+    }
+  });
+  $overlay.find(".ow-dialog-close").on("click", function () {
+    closeCommandOverlay($);
+  });
+  $(document).on("keydown", function (event) {
+    if (event.key === "Escape" && overlayDevice) {
+      closeCommandOverlay($);
+    }
+  });
+}
+
+function openCommandOverlay($, devicePk, commandPk, deviceName) {
+  const $overlay = $("#command-overlay");
+  overlayDevice = devicePk;
+  $overlay.find("[data-field]").text("");
+  $overlay.find("[data-field='output']").text(gettext("Loading…"));
+  $overlay
+    .find(".command-overlay-device")
+    .text(deviceName)
+    .attr("href", getDeviceChangeUrl($, devicePk));
+  $overlay.removeClass("ow-hide");
+  $overlay.find(".ow-dialog-close").trigger("focus");
+  loadCommandDetails($, devicePk, commandPk);
+}
+
+function closeCommandOverlay($) {
+  overlayDevice = null;
+  $("#command-overlay").addClass("ow-hide");
+}
+
+function loadCommandDetails($, devicePk, commandPk) {
+  const path = $("#result_list")
+    .attr("data-command-api-url")
+    .replace(DEVICE_URL_PLACEHOLDER, devicePk);
+  $.ajax({
+    url: `${owControllerApiHost.origin}${path}${commandPk}/`,
+    dataType: "json",
+    xhrFields: {
+      withCredentials: true,
+    },
+    crossDomain: true,
+  })
+    .done(function (data) {
+      if (overlayDevice === devicePk) {
+        renderCommandDetails($, data);
+      }
+    })
+    .fail(function () {
+      if (overlayDevice === devicePk) {
+        $("#command-overlay [data-field='output']").text(
+          gettext("The command details could not be loaded."),
+        );
+      }
+    });
+}
+
+function renderCommandDetails($, data) {
+  const $overlay = $("#command-overlay");
+  $overlay.find("[data-field='type']").text(data.type || "-");
+  $overlay.find("[data-field='input']").text(data.input || "-");
+  $overlay.find("[data-field='created']").text(formatDateTime(data.created));
+  $overlay.find("[data-field='modified']").text(formatDateTime(data.modified));
+  $overlay
+    .find("[data-field='status']")
+    .attr("class", "command-status " + data.status)
+    .text(getStatusLabel(data.status));
+  $overlay.find("[data-field='output']").text(data.output || "-");
+}
+
+function formatDateTime(value) {
+  if (!value) {
+    return "-";
+  }
+  return new Date(value).toLocaleString(window.djangoLocale || "en-us", {
+    timeZone: owServerTimezone || undefined,
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 function getDeviceChangeUrl($, devicePk) {
   const template = $("#result_list").attr("data-device-url");
   if (!template) {
     return "#";
   }
-  return template.replace(DEVICE_URL_PLACEHOLDER, devicePk) + "#command_set-2-group";
+  return template.replace(DEVICE_URL_PLACEHOLDER, devicePk);
 }
 
 function getActiveStatusFilter($) {

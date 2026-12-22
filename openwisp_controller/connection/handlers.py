@@ -7,8 +7,6 @@ from django.db.models.signals import post_save
 from django.dispatch import receiver
 from swapper import load_model
 
-from .utils import format_localized_datetime
-
 logger = logging.getLogger(__name__)
 
 Command = load_model("connection", "Command")
@@ -43,9 +41,6 @@ def command_save_handler(sender, created, instance, **kwargs):
             batch_data["device_name"] = instance.device.name
             batch_data["device_organization"] = str(instance.device.organization_id)
             batch_data["output"] = instance.output_preview
-            batch_data["modified_display"] = format_localized_datetime(
-                instance.modified
-            )
             batch_data["type"] = "command_update"
             if created:
                 # a new command: the page adds its row live, so it needs the
@@ -72,6 +67,7 @@ def batch_command_save_handler(sender, instance, **kwargs):
     try:
         batch_data = BatchCommandSerializer(instance).data
         batch_data["type"] = "batch_status"
+        batch_data["display_status"] = instance.display_status
         affected_devices = instance.affected_devices
         batch_data.pop("skipped_devices", None)
         skipped_count = instance.skipped_count

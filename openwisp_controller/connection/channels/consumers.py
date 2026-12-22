@@ -7,7 +7,6 @@ from swapper import load_model
 
 from ...config.base.channels_consumer import BaseDeviceConsumer
 from ..api.serializers import BatchCommandSerializer, CommandSerializer
-from ..utils import format_localized_datetime
 
 logger = logging.getLogger(__name__)
 
@@ -113,6 +112,7 @@ class BatchCommandConsumer(BaseDeviceConsumer):
             return
         filters = BatchCommand.normalize_filters(filters)
         batch_status = BatchCommandSerializer(batch).data
+        batch_status["display_status"] = batch.display_status
         batch_status["affected_devices"] = batch.affected_devices
         # The snapshot sends a bounded preview, not the complete map.
         batch_status.pop("skipped_devices", None)
@@ -146,7 +146,6 @@ class BatchCommandConsumer(BaseDeviceConsumer):
             row.pop("input", None)
             row["device_name"] = command.device.name
             row["output"] = command.output_preview
-            row["modified_display"] = format_localized_datetime(command.modified)
             commands.append(row)
         commands += batch.get_skipped_rows(
             max(0, start - commands_count),

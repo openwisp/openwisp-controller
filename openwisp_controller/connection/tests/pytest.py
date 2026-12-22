@@ -16,7 +16,6 @@ from openwisp_controller.connection.tests.utils import CreateCommandMixin
 
 from .. import handlers
 from ..channels.consumers import BatchCommandConsumer, CommandConsumer
-from ..utils import format_localized_datetime
 from .test_models import BaseTestModels
 
 User = get_user_model()
@@ -306,9 +305,6 @@ class TestBatchCommandConsumer(BaseTestModels, CreateCommandMixin):
             assert (
                 command_row["modified"]
                 == timezone.localtime(command.modified).isoformat()
-            )
-            assert command_row["modified_display"] == format_localized_datetime(
-                command.modified
             )
             assert "input" not in command_row
             await communicator.send_json_to(

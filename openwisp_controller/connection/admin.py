@@ -7,11 +7,12 @@ from uuid import UUID, uuid4
 import reversion
 import swapper
 from django import forms
+from django.conf import settings
 from django.contrib import admin, messages
 from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied, ValidationError
 from django.core.paginator import EmptyPage, PageNotAnInteger, Paginator
-from django.db.models import Count, Prefetch
+from django.db.models import Count, Exists, OuterRef, Prefetch
 from django.http import (
     HttpResponseForbidden,
     HttpResponseNotAllowed,
@@ -25,6 +26,7 @@ from django.utils.html import format_html, format_html_join
 from django.utils.http import urlencode
 from django.utils.safestring import mark_safe
 from django.utils.timezone import localtime
+from django.utils.translation import get_language
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext
 
@@ -36,7 +38,6 @@ from ..config.admin import DeactivatedDeviceReadOnlyMixin, DeviceAdmin
 from .commands import ORGANIZATION_COMMAND_SCHEMA
 from .filters import GroupFilter, LocationFilter, TypeFilter
 from .schema import schema
-from .utils import format_localized_datetime
 from .widgets import (
     BatchCommandSchemaWidget,
     CommandSchemaWidget,
@@ -1020,6 +1021,19 @@ class BatchCommandAdmin(MultitenantAdminMixin, ReadOnlyAdmin):
         )
         return [pk for pk in pks if pk]
 
+    def get_fields(self, request, obj=None):
+        fields = super().get_fields(request, obj)
+        if not obj:
+            return fields
+        empty = {
+            "notes": not obj.notes,
+            "formatted_input": not obj.input,
+            "display_skipped_devices": not obj.skipped_count,
+            "group": not obj.group_id,
+            "location": not obj.location_id,
+        }
+        return [field for field in fields if not empty.get(field)]
+
     def get_readonly_fields(self, request, obj=None):
         fields = super().get_readonly_fields(request, obj)
         return fields + list(self.__class__.readonly_fields)
@@ -1028,7 +1042,14 @@ class BatchCommandAdmin(MultitenantAdminMixin, ReadOnlyAdmin):
         return (
             super()
             .get_queryset(request)
-            .annotate(_affected_devices=Count("batch_commands", distinct=True))
+            .annotate(
+                _affected_devices=Count("batch_commands", distinct=True),
+                _has_success=Exists(
+                    Command.objects.filter(
+                        batch_command=OuterRef("pk"), status="success"
+                    )
+                ),
+            )
         )
 
     def get_object(self, request, object_id, from_field=None):
@@ -1054,11 +1075,10 @@ class BatchCommandAdmin(MultitenantAdminMixin, ReadOnlyAdmin):
 
     @admin.display(description=_("status"))
     def colored_status(self, obj):
-        css_class = f"command-status {obj.status}"
         return format_html(
-            '<span class="{0}">{1}</span>',
-            css_class,
-            obj.get_status_display(),
+            '<span class="command-status {0}">{1}</span>',
+            obj.display_status,
+            obj.display_status_label,
         )
 
     @admin.display(description=_("input"))
@@ -1120,7 +1140,7 @@ class BatchCommandAdmin(MultitenantAdminMixin, ReadOnlyAdmin):
             if value:
                 q[param_name] = value
             qs = q.urlencode()
-            query_string = f"?{qs}"
+            query_string = f"?{qs}#commands"
             return {
                 "display": display,
                 "selected": current_value == value,
@@ -1209,12 +1229,12 @@ class BatchCommandAdmin(MultitenantAdminMixin, ReadOnlyAdmin):
     @staticmethod
     def _command_row(command):
         return {
+            "id": command.pk,
             "device_name": command.device.name,
             "device": command.device.pk,
             "status": command.status,
             "status_display": command.get_status_display(),
             "output": command.output_preview,
-            "modified_display": format_localized_datetime(command.modified),
             "is_skipped": False,
         }
 
@@ -1286,12 +1306,15 @@ class BatchCommandAdmin(MultitenantAdminMixin, ReadOnlyAdmin):
                         value for key, value in filters.items() if key != "q"
                     ),
                     "device_opts": Device._meta,
+                    "django_locale": get_language(),
+                    "server_timezone": settings.TIME_ZONE,
                     "status_labels": {
                         status: str(label)
                         for status, label in (
                             *BatchCommand.STATUS_CHOICES,
                             *Command.STATUS_CHOICES,
                             ("skipped", _("skipped")),
+                            ("partial-success", _("partial success")),
                         )
                     },
                 }

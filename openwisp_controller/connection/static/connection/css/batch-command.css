@@ -3,6 +3,7 @@
   display: none;
 }
 .commands-title {
+  clear: both;
   font-size: 22px;
   font-weight: 300;
   margin: 0;
@@ -29,9 +30,6 @@
   padding: 10px 20px;
   margin-left: 15px;
 }
-.filter-clear-link:hover {
-  color: var(--ow-color-fg-darker);
-}
 .results-table {
   width: 100%;
   border-collapse: collapse;
@@ -57,6 +55,14 @@
 #main #content .device-link {
   color: var(--ow-color-primary);
   font-weight: bold;
+}
+#main #content .view-command-output {
+  color: var(--ow-color-primary);
+  font-weight: bold;
+}
+#main #content .view-command-output:hover,
+#main #content .command-overlay-device:hover {
+  text-decoration: underline;
 }
 .device-name-disabled {
   color: var(--body-quiet-color);
@@ -97,6 +103,9 @@
 .command-status.failed {
   color: var(--error-fg);
 }
+.command-status.partial-success {
+  color: var(--ow-color-warning);
+}
 .command-status.in-progress {
   color: var(--body-quiet-color);
 }
@@ -112,6 +121,28 @@
   font: inherit;
   color: inherit;
   background: transparent;
+}
+#command-overlay .command-overlay-dialog {
+  max-width: 800px;
+  max-height: 85vh;
+  overflow: auto;
+}
+#command-overlay .ow-dialog-close-x {
+  top: 15px;
+  right: 20px;
+  border: none;
+  background: none;
+}
+.command-overlay-dialog fieldset.module {
+  margin: 0;
+}
+.command-overlay-dialog .readonly {
+  flex: 1;
+  min-width: 0;
+}
+.command-overlay-output {
+  max-height: 30vh;
+  overflow: auto;
 }
 .skipped-devices-list {
   line-height: 1.7;
