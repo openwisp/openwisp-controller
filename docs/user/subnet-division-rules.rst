@@ -169,9 +169,8 @@ which device owns an IP address or subnet directly from the admin UI:
 - **Devices**: Use the **By subnet** or **By IP address** sidebar filters
   to locate the device linked to a specific subnet or IP address. **By
   subnet** accepts either CIDR notation or a subnet UUID and matches both
-  VPN subnets and Subnet Division subnets. Entering an invalid value
-  displays an error message (``Invalid subnet.`` or ``Invalid IP
-  address.``).
+  VPN subnets and Subnet Division subnets. Entering an invalid value in
+  **By IP address** displays an error message (``Invalid IP address.``).
 
 .. note::
 

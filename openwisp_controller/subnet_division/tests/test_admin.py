@@ -35,7 +35,7 @@ class TestSubnetAdmin(
     def test_related_links(self):
         device_changelist = reverse(f"admin:{self.config_label}_device_changelist")
         subnet = self.config.subnetdivisionindex_set.first().subnet
-        url = f"{device_changelist}?subnet={subnet.subnet}"
+        url = f"{device_changelist}?subnet={subnet.pk}"
         with self.subTest("Test changelist view"):
             response = self.client.get(
                 reverse(f"admin:{self.ipam_label}_subnet_changelist")
@@ -133,6 +133,55 @@ class TestSubnetAdmin(
             self.assertContains(filtered_res, acme_device.name)
             self.assertNotContains(filtered_res, globex_device.name)
             self.assertNotContains(filtered_res, escape(self.config.device.name))
+
+    def test_related_device_link_uses_exact_subnet(self):
+        org1 = self.config.device.organization
+        root = self._create_subnet(
+            name="root", subnet="10.75.0.0/16", organization=org1
+        )
+        rule = self._get_device_subdivision_rule(
+            size=24,
+            number_of_subnets=1,
+            number_of_ips=1,
+            master_subnet=root,
+            organization=org1,
+            label="LAN",
+        )
+        # Provision synchronously because TestCase does not commit.
+        child = rule.rule_class.create_subnets_ips(self.config, rule)["subnets"][0]
+        org2 = self._create_org(name="other-org")
+        other_subnet = self._create_subnet(
+            name="other-subnet", subnet=str(child.subnet), organization=org2
+        )
+        vpn = self._create_wireguard_vpn(
+            name="other-vpn", subnet=other_subnet, organization=org2
+        )
+        template = self._create_template(
+            name="other-template",
+            type="vpn",
+            vpn=vpn,
+            organization=org2,
+            auto_cert=True,
+            config={},
+        )
+        other_device = self._create_device(
+            name="other-device",
+            mac_address="00:11:22:33:44:89",
+            organization=org2,
+        )
+        self._create_config(device=other_device).templates.add(template)
+        url = reverse(f"admin:{self.config_label}_device_changelist")
+        url += f"?subnet={child.pk}"
+        response = self.client.get(
+            reverse(f"admin:{self.ipam_label}_subnet_change", args=[child.pk])
+        )
+        self.assertTrue(
+            f'href="{url}"'.encode() in response.content,
+            "The related device link must select the exact subnet",
+        )
+        devices = list(self.client.get(url).context["cl"].queryset)
+        self.assertIn(self.config.device, devices)
+        self.assertNotIn(other_device, devices)
 
     def test_device_filter(self):
         subnet_changelist = reverse(f"admin:{self.ipam_label}_subnet_changelist")

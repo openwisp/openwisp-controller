@@ -115,7 +115,7 @@ class SubnetAdmin(BaseSubnetAdmin):
                 return format_html(
                     '<a href="{}?subnet={}">{}</a>',
                     url,
-                    str(obj.subnet),
+                    str(obj.pk),
                     self._lookup[obj.id],
                 )
 
