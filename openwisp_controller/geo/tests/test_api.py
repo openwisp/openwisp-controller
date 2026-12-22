@@ -665,7 +665,9 @@ class TestGeoApi(
 
     def test_put_floorplan_detail(self):
         f1 = self._create_floorplan()
-        l1 = self._create_location(type="indoor")
+        organization = self._create_organization(name="org2")
+        l1 = self._create_location(type="indoor", organization=organization)
+        self.assertNotEqual(f1.organization_id, l1.organization_id)
         path = reverse("geo_api:detail_floorplan", args=[f1.pk])
         temporary_image = tempfile.NamedTemporaryFile(suffix=".jpg")
         image = Image.new("RGB", (100, 100))
@@ -679,6 +681,18 @@ class TestGeoApi(
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["floor"], 12)
         self.assertEqual(response.data["location"], l1.pk)
+        self.assertEqual(response.data["organization"], l1.organization_id)
+        f1.refresh_from_db()
+        self.assertEqual(f1.organization_id, l1.organization_id)
+        temporary_image.seek(0)
+        data["organization"] = str(self._create_organization().pk)
+        response = self.client.put(
+            path, encode_multipart(BOUNDARY, data), content_type=MULTIPART_CONTENT
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["organization"], l1.organization_id)
+        f1.refresh_from_db()
+        self.assertEqual(f1.organization_id, l1.organization_id)
 
     def test_patch_floorplan_detail(self):
         f1 = self._create_floorplan()
@@ -869,7 +883,7 @@ class TestGeoApi(
     def test_delete_location_detail(self):
         l1 = self._create_location()
         path = reverse("geo_api:detail_location", args=[l1.pk])
-        with self.assertNumQueries(5):
+        with self.assertNumQueries(6):
             response = self.client.delete(path)
         self.assertEqual(response.status_code, 204)
 
@@ -2065,3 +2079,23 @@ class TestGeoApi(
                 content_type="application/json",
             )
             self.assertEqual(response.status_code, 403)
+
+    def test_floorplan_create_rejects_unmanaged_location(self):
+        managed = self._create_org(name="managed")
+        other = self._create_org(name="other")
+        location = self._create_location(organization=other, type="indoor")
+        self.client.force_login(self._create_administrator([managed]))
+        response = self.client.post(
+            reverse("geo_api:list_floorplan"),
+            {
+                "floor": 1,
+                "image": self._get_simpleuploadedfile(),
+                "location": location.pk,
+            },
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("location", response.data)
+        self.assertFalse(
+            self.floorplan_model.objects.filter(location=location).exists()
+        )

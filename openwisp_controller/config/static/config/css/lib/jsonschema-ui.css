@@ -46,6 +46,14 @@ a.json-editor-btn-edit {
 .jsoneditor-wrapper div.jsoneditor label {
   margin-left: 20px;
 }
+@media (min-width: 768px) {
+  /* The editor's generated rows lack the flex layout used by Django 6.1 admin forms. */
+  .jsoneditor-wrapper div[data-schemaid="root"] > label:first-of-type,
+  .jsoneditor-wrapper div.jsoneditor .form-row > label {
+    width: 160px;
+    padding: 4px 10px 0 0;
+  }
+}
 .jsoneditor-wrapper div.jsoneditor .form-row:last-child {
   border-bottom-width: 0;
 }
