@@ -941,6 +941,11 @@ Update Organization Geographic Settings
 This endpoint allows updating geographic settings for a specific
 organization.
 
+Besides ``estimated_location_enabled``, the
+``bssid_estimated_location_enabled`` field can be used to enable
+:ref:`BSSID Estimated Location <bssid_estimated_location>` when the Google
+Geolocation API key is configured.
+
 .. code-block:: text
 
     PUT /api/v1/controller/organization/{organization_pk}/geo-settings/

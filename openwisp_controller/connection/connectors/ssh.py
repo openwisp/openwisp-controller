@@ -56,6 +56,7 @@ class Ssh(object):
     }
 
     has_update_strategy = True
+    supports_bssid_scan = False
 
     def __init__(self, params, addresses):
         self._params = params

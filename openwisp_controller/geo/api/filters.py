@@ -1,10 +1,10 @@
 from django.utils.translation import gettext_lazy as _
 from django_filters import rest_framework as filters
 
-from openwisp_controller.config import settings as config_app_settings
 from openwisp_controller.config.api.filters import (
     DeviceListFilter as BaseDeviceListFilter,
 )
+from openwisp_controller.geo.estimated_location.service import EstimatedLocationService
 
 
 class DeviceListFilter(BaseDeviceListFilter):
@@ -36,7 +36,7 @@ class DeviceListFilter(BaseDeviceListFilter):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        if config_app_settings.WHOIS_CONFIGURED:
+        if EstimatedLocationService.is_estimated_location_configured():
             self.filters["geo_is_estimated"] = filters.BooleanFilter(
                 field_name="devicelocation__location__is_estimated",
                 method=self.filter_is_estimated,

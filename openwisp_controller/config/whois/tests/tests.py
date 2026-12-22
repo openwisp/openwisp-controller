@@ -362,8 +362,10 @@ class TestWHOIS(CreateWHOISMixin, TestAdminMixin, TestCase):
             name="default.test.device4", mac_address="66:33:44:55:66:77"
         )
         args = ["--noinput"]
-        # 4 queries (3 for each device's last_ip update) and 1 for fetching devices
-        with self.assertNumQueries(4):
+        # 10 queries: 1 for fetching devices, plus 3 per device (last_ip update
+        # and the SAVEPOINT/RELEASE of the atomic block that orders the BSSID
+        # flag reset before the WHOIS task is queued on commit)
+        with self.assertNumQueries(10):
             call_command("clear_last_ip", *args, stdout=out, stderr=StringIO())
 
     @mock.patch.object(app_settings, "WHOIS_CONFIGURED", True)

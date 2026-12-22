@@ -140,6 +140,14 @@ class BaseDeviceLocation(ValidateOrgMixin, AbstractObjectLocation):
     floorplan = models.ForeignKey(
         get_model_name("geo", "FloorPlan"), models.CASCADE, blank=True, null=True
     )
+    bssid_estimated = models.BooleanField(
+        _("BSSID estimated location"),
+        default=False,
+        editable=False,
+        help_text=_(
+            "Whether the location was estimated from nearby WiFi access points."
+        ),
+    )
 
     class Meta(AbstractObjectLocation.Meta):
         abstract = True
@@ -173,6 +181,11 @@ class AbstractOrganizationGeoSettings(models.Model):
         fallback=geo_settings.ESTIMATED_LOCATION_ENABLED,
         verbose_name=_("Estimated Location Enabled"),
     )
+    bssid_estimated_location_enabled = FallbackBooleanChoiceField(
+        help_text=_("Whether the BSSID estimated location feature is enabled"),
+        fallback=geo_settings.BSSID_ESTIMATED_LOCATION_ENABLED,
+        verbose_name=_("BSSID Estimated Location Enabled"),
+    )
 
     class Meta:
         verbose_name = _("Geographic settings")
@@ -191,6 +204,18 @@ class AbstractOrganizationGeoSettings(models.Model):
                     "estimated_location_enabled": _(
                         "WHOIS_GEOIP_ACCOUNT and WHOIS_GEOIP_KEY must be set "
                         "before enabling Estimated Location feature."
+                    )
+                }
+            )
+        if (
+            self.bssid_estimated_location_enabled
+            and not geo_settings.GOOGLE_GEOLOCATION_API_KEY
+        ):
+            raise ValidationError(
+                {
+                    "bssid_estimated_location_enabled": _(
+                        "OPENWISP_CONTROLLER_GOOGLE_GEOLOCATION_API_KEY must be "
+                        "set before enabling BSSID Estimated Location feature."
                     )
                 }
             )

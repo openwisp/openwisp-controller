@@ -41,6 +41,10 @@ management_ip_changed = Signal()
 management_ip_changed.__doc__ = """
 Providing arguments: ['instance', 'management_ip', 'old_management_ip']
 """
+device_last_ip_changed = Signal()
+device_last_ip_changed.__doc__ = """
+Providing arguments: ['instance', 'last_ip', 'old_last_ip', 'creating']
+"""
 device_name_changed = Signal()
 device_name_changed.__doc__ = """
 Providing arguments: ['instance']

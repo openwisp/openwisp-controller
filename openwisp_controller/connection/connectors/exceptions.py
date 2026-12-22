@@ -12,3 +12,11 @@ class CommandTimeoutException(Exception):
     """
 
     pass
+
+
+class WifiScanError(Exception):
+    """
+    raised when a WiFi scan cannot be performed or parsed
+    """
+
+    pass
