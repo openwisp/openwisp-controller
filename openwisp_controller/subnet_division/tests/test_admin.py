@@ -497,14 +497,75 @@ class TestSubnetDivisionRuleAdmin(
         delete_url = reverse(
             f"admin:{self.rule_label}_subnetdivisionrule_delete", args=[self.rule.pk]
         )
-        # The confirmation page is rendered normally; the refusal is raised
-        # by the model guard when the deletion is actually attempted.
+        # the confirmation page already warns and links to the devices
         response = self.client.get(delete_url)
         self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "used by device configurations")
+        self.assertContains(response, self._affected_devices_url())
         response = self.client.post(delete_url, {"post": "yes"}, follow=True)
         self.assertContains(response, "used by device configurations")
         self.assertContains(response, self._affected_devices_url())
         self.assertTrue(SubnetDivisionRule.objects.filter(pk=self.rule.pk).exists())
+
+    def test_delete_confirmation_of_unused_rule_has_no_warning(self):
+        rule = self._get_vpn_subdivision_rule(
+            number_of_ips=1,
+            number_of_subnets=1,
+            label="UNUSED",
+        )
+        response = self.client.get(
+            reverse(
+                f"admin:{self.rule_label}_subnetdivisionrule_delete", args=[rule.pk]
+            )
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "used by device configurations")
+
+    def test_delete_selected_confirmation_warns_for_in_use_rules(self):
+        changelist_url = reverse(
+            f"admin:{self.rule_label}_subnetdivisionrule_changelist"
+        )
+        # without "post" Django renders the confirmation page
+        response = self.client.post(
+            changelist_url,
+            {"action": "delete_selected", "_selected_action": [str(self.rule.pk)]},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "cannot be deleted")
+        self.assertContains(response, self._affected_devices_url())
+        self.assertTrue(SubnetDivisionRule.objects.filter(pk=self.rule.pk).exists())
+
+    def test_existing_rule_fields_are_readonly(self):
+        response = self.client.get(
+            reverse(
+                f"admin:{self.rule_label}_subnetdivisionrule_change",
+                args=[self.rule.pk],
+            )
+        )
+        self.assertEqual(response.status_code, 200)
+        form_fields = response.context["adminform"].form.fields
+        for field in ("master_subnet", "size", "number_of_subnets"):
+            self.assertNotIn(field, form_fields)
+        self.assertIn("number_of_ips", form_fields)
+
+    def test_add_rule_fields_are_editable(self):
+        response = self.client.get(
+            reverse(f"admin:{self.rule_label}_subnetdivisionrule_add")
+        )
+        form_fields = response.context["adminform"].form.fields
+        for field in ("master_subnet", "size", "number_of_subnets"):
+            self.assertIn(field, form_fields)
+
+    def test_changelist_has_organization_filter(self):
+        response = self.client.get(
+            reverse(f"admin:{self.rule_label}_subnetdivisionrule_changelist")
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "organization")
+        filter_classes = [
+            type(spec).__name__ for spec in response.context["cl"].filter_specs
+        ]
+        self.assertIn("MultitenantOrgFilter", filter_classes)
 
     def test_delete_error_with_missing_rule_redirects_to_changelist(self):
         delete_url = reverse(
@@ -630,9 +691,21 @@ class TestSubnetDivisionRuleAdmin(
         url = reverse(
             f"admin:{self.ipam_label}_subnet_delete", args=[self.master_subnet.pk]
         )
-        response = self.client.post(url, {"post": "yes"}, follow=True)
+        response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "used by device configurations")
+        self.assertContains(response, self._affected_devices_url())
+        response = self.client.post(url, {"post": "yes"})
+        self.assertRedirects(
+            response,
+            reverse(
+                f"admin:{self.ipam_label}_subnet_change", args=[self.master_subnet.pk]
+            ),
+            fetch_redirect_response=False,
+        )
+        response = self.client.get(response.url)
+        self.assertContains(response, "used by device configurations")
+        self.assertContains(response, self._affected_devices_url())
         self.assertTrue(Subnet.objects.filter(pk=self.master_subnet.pk).exists())
         self.assertTrue(SubnetDivisionRule.objects.filter(pk=self.rule.pk).exists())
 
@@ -648,6 +721,7 @@ class TestSubnetDivisionRuleAdmin(
             follow=True,
         )
         self.assertContains(response, "cannot be deleted")
+        self.assertContains(response, self._affected_devices_url())
         self.assertTrue(Subnet.objects.filter(pk=self.master_subnet.pk).exists())
         self.assertTrue(SubnetDivisionRule.objects.filter(pk=self.rule.pk).exists())
 

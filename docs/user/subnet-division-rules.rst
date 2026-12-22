@@ -204,9 +204,13 @@ cannot be deleted. This prevents configurations from referencing variables
 such as ``{{ OW_subnet1 }}`` after the rule and its generated subnets have
 been removed.
 
-If you try to delete a rule that is still in use, an error message will
-provide a link to the filtered device changelist showing the affected
-devices.
+If you try to delete a rule that is still in use, the deletion
+confirmation page shows an error message with a link to the filtered
+device changelist showing the affected devices. The same applies when
+deleting the master subnet of a rule that is still in use.
+
+Once a rule exists, its master subnet, size and number of subnets cannot
+be changed, so these fields are shown as read-only.
 
 For a VPN rule, remove the VPN-client template through a configuration
 update that deletes the corresponding VPN client; this also cleans up its
