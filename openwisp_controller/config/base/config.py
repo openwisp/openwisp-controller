@@ -680,13 +680,18 @@ class AbstractConfig(CacheInvalidationMixin, ChecksumCacheMixin, BaseConfig):
 
     def save(self, *args, **kwargs):
         created = self._state.adding
+        checksum_changed = False
         # check if config has been modified (so we can emit signals)
         if created:
             self.checksum_db = self.checksum
         else:
-            self._check_changes()
+            checksum_changed = self._check_changes()
+        if checksum_changed and kwargs.get("update_fields"):
+            kwargs["update_fields"] = set(kwargs["update_fields"]) | {"checksum_db"}
         self._just_created = created
         result = super().save(*args, **kwargs)
+        if checksum_changed:
+            self.invalidate_checksum_cache()
         # add default templates if config has just been created
         if created:
             self.add_default_templates()
@@ -728,8 +733,11 @@ class AbstractConfig(CacheInvalidationMixin, ChecksumCacheMixin, BaseConfig):
         if self.backend != current.backend:
             # storing old backend to send backend change signal after save
             self._old_backend = current.backend
-        self.update_status_if_checksum_changed(
+        # Persist the configuration and checksum together in save(), then
+        # invalidate. Publishing either earlier exposes an inconsistent pair.
+        return self.update_status_if_checksum_changed(
             save=False,
+            update_checksum_db=False,
         )
 
     def update_status_if_checksum_changed(
@@ -764,7 +772,8 @@ class AbstractConfig(CacheInvalidationMixin, ChecksumCacheMixin, BaseConfig):
                         # is never invoked. To ensure the signal is still emitted,
                         # we send it explicitly here.
                         self._send_config_modified_signal()
-            self.invalidate_checksum_cache()
+            if save:
+                self.invalidate_checksum_cache()
         return checksum_changed
 
     def _has_configuration_checksum_changed(self):
@@ -1117,6 +1126,10 @@ class AbstractConfig(CacheInvalidationMixin, ChecksumCacheMixin, BaseConfig):
             templates = device_group.templates.filter(backend=backend)
             old_templates = device_group.templates.filter(backend=old_backend)
         config.manage_group_templates(templates, old_templates, not created)
+
+    def invalidate_checksum_cache(self):
+        # Commit the checksum update before invalidating the cache.
+        transaction.on_commit(super().invalidate_checksum_cache, using=self._state.db)
 
 
 AbstractConfig._meta.get_field("config").blank = True
