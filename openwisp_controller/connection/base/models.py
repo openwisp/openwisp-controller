@@ -545,9 +545,14 @@ class AbstractCommand(TimeStampedEditableModel):
             raise ValidationError({"input": e.message})
 
     def _verify_connection(self):
-        """Raises validation error if device has no connection and credentials."""
-        if self.device and not self.device.deviceconnection_set.exists():
+        """Raises validation error if device has no usable connection."""
+        if not self.device:
+            return
+        connections = self.device.deviceconnection_set
+        if not connections.exists():
             raise ValidationError({"device": _("Device has no credentials assigned.")})
+        if not connections.filter(enabled=True).exists():
+            raise ValidationError({"device": _("Device has no enabled connection.")})
 
     def _verify_command_type_allowed(self):
         """Raises validation error if command type is not allowed."""
@@ -665,7 +670,8 @@ class AbstractCommand(TimeStampedEditableModel):
             # because the system couldn't connect to the device
             if exit_code is None:
                 self.status = "failed"
-                self.output = self.connection.failure_reason
+                if self.connection:
+                    self.output = self.connection.failure_reason
             # one command failed
             elif exit_code != 0:
                 self.status = "failed"
@@ -687,6 +693,11 @@ class AbstractCommand(TimeStampedEditableModel):
                 )
             except NoWorkingDeviceConnectionError as error:
                 self.connection = error.connection
+                # no enabled connection exists, e.g. it was disabled after
+                # the command was queued
+                if self.connection is None:
+                    self._add_output(gettext("No enabled connection available."))
+                    return None
         else:
             self.connection.connect()
         # if couldn't connect to device, stop here

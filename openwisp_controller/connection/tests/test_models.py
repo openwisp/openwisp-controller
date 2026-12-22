@@ -675,6 +675,20 @@ HZAAAAgAhZz8ve4sK9Wbopq43Cu2kQDgX4NoA6W+FCmxCKf5AhYIzYQxIqyCazd7MrjCwS""",
                 ["Device has no credentials assigned."],
             )
 
+    def test_command_validation_disabled_connection(self):
+        dc = self._create_device_connection()
+        dc.enabled = False
+        dc.save()
+        command = Command(
+            device=dc.device, type="custom", input={"command": "echo test"}
+        )
+        with self.assertRaises(ValidationError) as context_manager:
+            command.full_clean()
+        self.assertEqual(
+            context_manager.exception.message_dict["device"],
+            ["Device has no enabled connection."],
+        )
+
     def test_command_validation_deactivated_device(self):
         dc = self._create_device_connection()
 
@@ -765,6 +779,24 @@ HZAAAAgAhZz8ve4sK9Wbopq43Cu2kQDgX4NoA6W+FCmxCKf5AhYIzYQxIqyCazd7MrjCwS""",
         self.assertEqual(command.status, "failed")
         info = 'Command "cat /tmp/doesntexist" returned non-zero exit code: 1'
         self.assertEqual(command.output, f"{stdout}\n{stderr}\n{info}\n")
+
+    def test_execute_command_connection_disabled_after_creation(self):
+        dc = self._create_device_connection()
+        command = Command(
+            device=dc.device,
+            type="custom",
+            input={"command": "echo test"},
+        )
+        command.full_clean()
+        command.save()
+        # the connection is disabled while the command is still queued
+        dc.enabled = False
+        dc.save()
+        command = Command.objects.get(pk=command.pk)
+        command.execute()
+        command.refresh_from_db()
+        self.assertEqual(command.status, "failed")
+        self.assertEqual(command.output, "No enabled connection available.\n")
 
     def test_execute_command_failure_connection_failed(self):
         dc = self._create_device_connection()
