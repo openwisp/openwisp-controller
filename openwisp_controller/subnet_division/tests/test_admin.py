@@ -725,6 +725,32 @@ class TestSubnetDivisionRuleAdmin(
         self.assertTrue(Subnet.objects.filter(pk=self.master_subnet.pk).exists())
         self.assertTrue(SubnetDivisionRule.objects.filter(pk=self.rule.pk).exists())
 
+    def test_parent_subnet_delete_warns_about_descendant_rules(self):
+        # put the master subnet of the in-use rule under a parent subnet,
+        # validation is skipped because only the hierarchy matters here
+        parent = Subnet.objects.create(
+            name="parent",
+            subnet="10.0.0.0/8",
+            organization=self.master_subnet.organization,
+        )
+        Subnet.objects.filter(pk=self.master_subnet.pk).update(master_subnet=parent)
+        url = reverse(f"admin:{self.ipam_label}_subnet_delete", args=[parent.pk])
+        response = self.client.get(url)
+        self.assertContains(response, "used by device configurations")
+        self.assertContains(response, self._affected_devices_url())
+        response = self.client.post(url, {"post": "yes"}, follow=True)
+        self.assertContains(response, self._affected_devices_url())
+        changelist_url = reverse(f"admin:{self.ipam_label}_subnet_changelist")
+        data = {"action": "delete_selected", "_selected_action": [str(parent.pk)]}
+        response = self.client.post(changelist_url, data)
+        self.assertContains(response, self._affected_devices_url())
+        response = self.client.post(
+            changelist_url, {**data, "post": "yes"}, follow=True
+        )
+        self.assertContains(response, self._affected_devices_url())
+        self.assertTrue(Subnet.objects.filter(pk=parent.pk).exists())
+        self.assertTrue(SubnetDivisionRule.objects.filter(pk=self.rule.pk).exists())
+
     def test_master_subnet_delete_in_use_rest_api(self):
         """The REST API reports the refusal instead of failing with a 500."""
         url = reverse("ipam:subnet", args=[self.master_subnet.pk])

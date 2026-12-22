@@ -285,19 +285,35 @@ class SubnetAdmin(BaseSubnetAdmin):
                 raise
             messages.error(request, self._in_use_message(queryset))
 
+    @staticmethod
+    def _rules_of(subnets):
+        """Rules of ``subnets`` and of their descendants.
+
+        Deleting a subnet cascades to its child subnets, so the rules of
+        any descendant can block the deletion as well.
+        """
+        subnet_ids = set(subnets.values_list("pk", flat=True))
+        children = subnet_ids
+        while children:
+            children = set(
+                Subnet.objects.filter(master_subnet__in=children)
+                .exclude(pk__in=subnet_ids)
+                .values_list("pk", flat=True)
+            )
+            subnet_ids |= children
+        return SubnetDivisionRule.objects.filter(master_subnet__in=subnet_ids)
+
     def _in_use_message(self, subnets):
         return in_use_rules_message(
             _(
                 "Subnets cannot be deleted while their subnet division rules "
                 "are used by device configurations:"
             ),
-            SubnetDivisionRule.objects.filter(master_subnet__in=subnets),
+            self._rules_of(subnets),
         )
 
     def _has_in_use_rules(self, subnets):
-        return SubnetDivisionRule.filter_in_use(
-            SubnetDivisionRule.objects.filter(master_subnet__in=subnets)
-        ).exists()
+        return SubnetDivisionRule.filter_in_use(self._rules_of(subnets)).exists()
 
     def delete_view(self, request, object_id, extra_context=None):
         # get_object() returns None for unknown or malformed ids,
