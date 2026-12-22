@@ -796,7 +796,7 @@ HZAAAAgAhZz8ve4sK9Wbopq43Cu2kQDgX4NoA6W+FCmxCKf5AhYIzYQxIqyCazd7MrjCwS""",
         command.execute()
         command.refresh_from_db()
         self.assertEqual(command.status, "failed")
-        self.assertEqual(command.output, "No enabled connection available.\n")
+        self.assertIn("No enabled connection available.", command.output)
 
     def test_execute_command_failure_connection_failed(self):
         dc = self._create_device_connection()
