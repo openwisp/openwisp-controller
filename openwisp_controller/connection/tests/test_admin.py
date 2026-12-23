@@ -31,7 +31,6 @@ from ...tests.utils import TestAdminMixin
 from ..admin import BatchCommandAdmin, BatchCommandDeviceAdminMixin
 from ..connectors.ssh import Ssh
 from ..filters import GroupFilter, LocationFilter, TypeFilter
-from ..utils import format_localized_datetime
 from ..widgets import CredentialsSchemaWidget
 from .utils import BatchCommandMixin, CreateConnectionsMixin
 
@@ -1431,6 +1430,26 @@ class TestBatchCommandAdmin(BatchCommandMixin, TestCase):
             self.assertEqual(links[0]["page"], ["2"])
             self.assertEqual(links[0]["a&page"], ["9"])
 
+    def test_command_overlay(self):
+        org = self._get_org()
+        batch = self._create_batch_command(organization=org)
+        device = self._create_device(organization=org)
+        command = self._create_commands(batch, [device], output="first\nlast")[0]
+        self._login()
+        response = self.client.get(
+            reverse(f"admin:{self.app_label}_batchcommand_change", args=[batch.pk])
+        )
+        self.assertContains(response, "<th>Details</th>", html=True)
+        self.assertContains(response, 'class="view-command-output"', count=1)
+        self.assertContains(response, "View Full Output", count=1)
+        self.assertContains(response, 'id="command-overlay"')
+        self.assertContains(response, f'data-command-pk="{command.pk}"')
+        api_url = reverse(
+            "connection_api:device_command_list",
+            args=["00000000-0000-0000-0000-000000000000"],
+        )
+        self.assertContains(response, f'data-command-api-url="{api_url}"')
+
     def test_change_view_command_rows(self):
         org = self._get_org()
         batch = self._create_batch_command(organization=org)
@@ -1466,28 +1485,6 @@ class TestBatchCommandAdmin(BatchCommandMixin, TestCase):
                 self.assertEqual(rows[0]["output"], "… last")
                 self.assertEqual(rows[0]["status_display"], "in progress")
                 self.assertFalse(rows[0]["is_skipped"])
-                self.assertEqual(
-                    rows[0]["modified_display"],
-                    format_localized_datetime(commands[0].modified),
-                )
-
-            with self.subTest("the rows follow the locale and the time zone"):
-                default = self.client.get(url).context["commands"][0]
-                with override_settings(
-                    LANGUAGE_CODE="it", TIME_ZONE="Pacific/Auckland"
-                ):
-                    localized = self.client.get(url).context["commands"][0]
-                    self.assertEqual(
-                        localized["modified_display"],
-                        format_localized_datetime(commands[0].modified),
-                    )
-                self.assertNotEqual(
-                    localized["modified_display"], default["modified_display"]
-                )
-
-            with self.subTest("skipped devices have no timestamp"):
-                rows = self.client.get(url, {"page": 3}).context["commands"]
-                self.assertEqual([row["modified_display"] for row in rows], [""] * 3)
 
             with self.subTest("the page spanning commands and skipped devices"):
                 rows = self.client.get(url, {"page": 2}).context["commands"]
@@ -1631,7 +1628,7 @@ class TestBatchCommandAdmin(BatchCommandMixin, TestCase):
         with self.subTest("the all choice clears the only active filter"):
             specs = self.client.get(url, {"status": "success"}).context["filter_specs"]
             self.assertEqual(specs[0].choices[0]["display"], "All")
-            self.assertEqual(specs[0].choices[0]["query_string"], "?")
+            self.assertEqual(specs[0].choices[0]["query_string"], "?#commands")
 
         with self.subTest("groups of skipped devices are offered as filters"):
             response = self.client.get(url)
@@ -1814,6 +1811,48 @@ class TestBatchCommandAdmin(BatchCommandMixin, TestCase):
             self.assertIn("12", rendered)
             self.assertIn("device0: failed", rendered)
             self.assertIn("…", rendered)
+
+        with self.subTest("empty fields are hidden"):
+            self._login()
+            response = self.client.get(
+                reverse(
+                    f"admin:{self.app_label}_batchcommand_change",
+                    args=[empty_batch.pk],
+                )
+            )
+            for field in ("notes", "formatted_input", "group", "location"):
+                self.assertNotContains(response, f"field-{field}")
+            self.assertNotContains(response, 'class="skipped-devices-list"')
+            group = DeviceGroup.objects.create(name="group1", organization=org)
+            location = Location.objects.create(
+                name="location1", type="indoor", organization=org
+            )
+            response = self.client.get(
+                reverse(
+                    f"admin:{self.app_label}_batchcommand_change",
+                    args=[
+                        self._create_batch_command(
+                            organization=org,
+                            label="filled",
+                            notes="notes",
+                            group=group,
+                            location=location,
+                            skipped_devices={
+                                str(uuid4()): {"name": "device", "error": "failed"}
+                            },
+                        ).pk
+                    ],
+                )
+            )
+            for field in (
+                "notes",
+                "formatted_input",
+                "display_skipped_devices",
+                "group",
+                "location",
+            ):
+                self.assertContains(response, f"field-{field}")
+            self.assertContains(response, 'class="skipped-devices-list"')
 
         with self.subTest("commands of unmanaged organizations are hidden"):
             device2 = self._create_device(
