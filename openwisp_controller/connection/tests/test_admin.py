@@ -32,7 +32,11 @@ from ..admin import BatchCommandAdmin, BatchCommandDeviceAdminMixin
 from ..connectors.ssh import Ssh
 from ..filters import GroupFilter, LocationFilter, TypeFilter
 from ..utils import format_localized_datetime
-from ..widgets import CredentialsSchemaWidget
+from ..widgets import (
+    BatchCommandSchemaWidget,
+    CommandSchemaWidget,
+    CredentialsSchemaWidget,
+)
 from .utils import BatchCommandMixin, CreateConnectionsMixin
 
 Template = load_model("config", "Template")
@@ -158,6 +162,14 @@ class TestCommandInlines(TestAdminMixin, CreateConnectionsMixin, TestCase):
         self.client.force_login(self.admin)
         self.device_connection = self._create_device_connection()
         self.device = self.device_connection.device
+
+    def test_command_widget_media(self):
+        for widget in (CommandSchemaWidget, BatchCommandSchemaWidget):
+            with self.subTest(widget=widget):
+                media = str(widget().media)
+                self.assertIn("jsonschema-ui.js", media)
+                self.assertNotIn("advanced-mode", media)
+                self.assertNotIn("tomorrow_night_bright.js", media)
 
     def _create_custom_command(self):
         return Command.objects.create(
