@@ -1,7 +1,7 @@
 import json
 import logging
 from collections import OrderedDict
-from copy import copy
+from copy import copy, deepcopy
 from itertools import groupby
 from operator import attrgetter
 
@@ -11,6 +11,7 @@ from django.db import models, transaction
 from django.db.models import JSONField
 from django.utils.translation import gettext_lazy as _
 from netjsonconfig.exceptions import ValidationError as NetjsonconfigValidationError
+from netjsonconfig.utils import evaluate_vars
 from swapper import get_model_name, load_model
 from taggit.managers import TaggableManager
 
@@ -281,25 +282,36 @@ class AbstractTemplate(ShareableOrgMixinUniqueName, BaseConfig):
         Default templates which can't be merged would make
         auto-registration fail, so they are rejected here.
         """
-        if not self.default or not self.backend:
+        # clean() is executed also when the name is missing
+        if not self.default or not self.backend or not self.name:
             return
+        Config = load_model("config", "Config")
         for combination in self.get_default_combinations():
             templates = list(combination)
             if not templates:
                 continue
-            # same order used by get_default_templates_queryset(),
-            # the name may be None because clean() is executed
-            # also when the validation of the single fields fails
+            # order in which new devices get these templates
             templates = sorted(
-                templates + [self], key=lambda t: (not t.required, t.name or "")
+                templates + [self], key=lambda t: (not t.required, t.name)
             )
+            configs = []
             context = {}
             for template in templates:
-                context.update(template.get_context())
+                template_context = template.get_context()
+                # the device overrides these variables, so the default
+                # of a template must not leak into the other templates
+                device_context = {
+                    key: template_context.pop(key)
+                    for key in Config._device_variables
+                    if key in template_context
+                }
+                configs.append(evaluate_vars(deepcopy(template.config), device_context))
+                context.update(template_context)
             try:
+                Config._validate_unique_vpns(t for t in templates if t.type == "vpn")
                 backend = self.backend_class(
                     config={},
-                    templates=[template.config for template in templates],
+                    templates=configs,
                     context=context,
                 )
                 # same as on devices, eg: VPN servers sharing the same CA

@@ -176,20 +176,39 @@ class TestTemplate(CreateConfigTemplateMixin, TestVpnX509Mixin, TestCase):
             },
         )
 
+    def test_default_templates_conflict_device_variables(self):
+        # the name of the device always wins over the default values,
+        # which are used only to validate the template defining them
+        self._create_template(
+            name="default-1",
+            default=True,
+            default_values={"name": "lan"},
+            config={"interfaces": [{"name": "{{ name }}", "type": "ethernet"}]},
+        )
+        self._create_template(
+            name="default-2",
+            default=True,
+            default_values={"name": "longer-than-15-characters"},
+            config={"general": {"timezone": "UTC"}},
+        )
+
     def test_default_templates_conflict_vpn(self):
         # VPN client templates use variables provided by the VPN server
         self._create_template(name="default-1", default=True)
         vpn = self._create_vpn()
+        options = dict(type="vpn", vpn=vpn, default=True, config={})
         for auto_cert in (True, False):
             with self.subTest(auto_cert=auto_cert):
-                self._create_template(
-                    name=f"default-vpn-{auto_cert}",
-                    type="vpn",
-                    vpn=vpn,
-                    auto_cert=auto_cert,
-                    default=True,
-                    config={},
+                template = self._create_template(
+                    name="vpn-client", auto_cert=auto_cert, **options
                 )
+                # devices can't have two client templates of the same VPN
+                with self.assertRaises(ValidationError) as context:
+                    self._create_template(name="vpn-client-2", **options)
+                message = context.exception.messages[0]
+                self.assertIn("(default-1, vpn-client)", message)
+                self.assertIn("related to the same VPN server", message)
+                template.delete()
 
     def test_default_templates_conflict_vpn_shared_ca(self):
         # client templates of two VPN servers sharing the same CA

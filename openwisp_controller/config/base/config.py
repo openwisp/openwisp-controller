@@ -105,6 +105,10 @@ class AbstractConfig(CacheInvalidationMixin, ChecksumCacheMixin, BaseConfig):
     _CHECKSUM_CACHE_TIMEOUT = ChecksumCacheMixin._CHECKSUM_CACHE_TIMEOUT
     _CONFIG_MODIFIED_TIMEOUT = 3
     _config_context_functions = list()
+    # variables always supplied by the device, see get_context()
+    _device_variables = ["name", "mac_address", "id", "key"] + (
+        ["hardware_id"] if app_settings.HARDWARE_ID_ENABLED else []
+    )
     _old_backend = None
 
     class Meta:
@@ -333,20 +337,8 @@ class AbstractConfig(CacheInvalidationMixin, ChecksumCacheMixin, BaseConfig):
         """
         if action != "pre_add":
             return
-
-        def format_template_list(names):
-            quoted = [f'"{name}"' for name in names]
-            if len(quoted) == 2:
-                return " and ".join(quoted)
-            return ", ".join(quoted[:-1]) + " and " + quoted[-1]
-
-        def add_vpn_templates(templates_queryset):
-            for template in templates_queryset.filter(type="vpn"):
-                if template.name not in vpn_templates[template.vpn.name]:
-                    vpn_templates[template.vpn.name].append(template.name)
-
         raw_data = raw_data or {}
-        vpn_templates = defaultdict(list)
+        vpn_templates = []
         if not raw_data:
             # When raw_data is present, validation is triggered by a
             # ConfigForm submission.
@@ -354,8 +346,27 @@ class AbstractConfig(CacheInvalidationMixin, ChecksumCacheMixin, BaseConfig):
             # that are intended to be assigned. Templates that would be removed
             # (e.g., in a pre_clear action) have already been excluded from the
             # queryset.
-            add_vpn_templates(instance.templates)
-        add_vpn_templates(templates)
+            vpn_templates.extend(instance.templates.filter(type="vpn"))
+        vpn_templates.extend(templates.filter(type="vpn"))
+        cls._validate_unique_vpns(vpn_templates)
+
+    @staticmethod
+    def _validate_unique_vpns(templates):
+        """
+        Raises a ValidationError if more than one of the VPN client
+        templates passed is related to the same VPN server.
+        """
+
+        def format_template_list(names):
+            quoted = [f'"{name}"' for name in names]
+            if len(quoted) == 2:
+                return " and ".join(quoted)
+            return ", ".join(quoted[:-1]) + " and " + quoted[-1]
+
+        vpn_templates = defaultdict(list)
+        for template in templates:
+            if template.name not in vpn_templates[template.vpn.name]:
+                vpn_templates[template.vpn.name].append(template.name)
 
         error_lines = [
             _(
