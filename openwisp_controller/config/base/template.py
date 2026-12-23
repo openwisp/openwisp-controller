@@ -1,7 +1,7 @@
 import json
 import logging
 from collections import OrderedDict
-from copy import copy
+from copy import copy, deepcopy
 from itertools import groupby
 from operator import attrgetter
 
@@ -11,7 +11,7 @@ from django.db import models, transaction
 from django.db.models import JSONField
 from django.utils.translation import gettext_lazy as _
 from netjsonconfig.exceptions import ValidationError as NetjsonconfigValidationError
-from netjsonconfig.utils import var_pattern
+from netjsonconfig.utils import evaluate_vars
 from swapper import get_model_name, load_model
 from taggit.managers import TaggableManager
 
@@ -299,9 +299,9 @@ class AbstractTemplate(ShareableOrgMixinUniqueName, BaseConfig):
                 template_context = template.get_context()
                 # the device overrides these variables, so their default
                 # values matter only for the templates which use them
-                used = var_pattern.findall(json.dumps(template.config))
                 for key in Config._device_variables:
-                    if key not in used:
+                    evaluated = evaluate_vars(deepcopy(template.config), {key: ""})
+                    if evaluated == template.config:
                         template_context.pop(key, None)
                 context.update(template_context)
             try:

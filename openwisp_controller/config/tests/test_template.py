@@ -209,6 +209,11 @@ class TestTemplate(CreateConfigTemplateMixin, TestVpnX509Mixin, TestCase):
         with self.subTest("default value equal to a literal is not a conflict"):
             _create("default-1", "lan", "{{ name }}", custom=[])
             _create("default-2", "wan", "lan", custom={})
+            Template.objects.all().delete()
+
+        with self.subTest("variable padded with tabs"):
+            _create("default-1", "lan", "{{\tname\t}}")
+            _create("default-2", "longer-than-15-characters")
 
     def test_default_templates_conflict_vpn(self):
         # VPN client templates use variables provided by the VPN server
