@@ -7,6 +7,8 @@ let filteredRefreshTimeout = null;
 let overlayDevice = null;
 let overlayCommand = null;
 let overlayRequest = 0;
+let overlayLoading = false;
+let overlayReload = false;
 let overlayOpener = null;
 
 django.jQuery(function ($) {
@@ -461,6 +463,8 @@ function closeCommandOverlay($) {
   const devicePk = overlayDevice;
   overlayDevice = null;
   overlayRequest += 1;
+  overlayLoading = false;
+  overlayReload = false;
   $("#command-overlay").addClass("ow-hide");
   const $rowLink = $("#batch-command-row-" + devicePk + " td:last-child a");
   if (overlayOpener && document.contains(overlayOpener)) {
@@ -474,6 +478,11 @@ function closeCommandOverlay($) {
 }
 
 function loadCommandDetails($, devicePk, commandPk) {
+  if (overlayLoading) {
+    overlayReload = true;
+    return;
+  }
+  overlayLoading = true;
   const path = $("#result_list")
     .attr("data-command-api-url")
     .replace(DEVICE_URL_PLACEHOLDER, devicePk);
@@ -497,6 +506,16 @@ function loadCommandDetails($, devicePk, commandPk) {
         $("#command-overlay [data-field='output']").text(
           gettext("The command details could not be loaded."),
         );
+      }
+    })
+    .always(function () {
+      if (request !== overlayRequest) {
+        return;
+      }
+      overlayLoading = false;
+      if (overlayReload) {
+        overlayReload = false;
+        loadCommandDetails($, overlayDevice, overlayCommand);
       }
     });
 }
