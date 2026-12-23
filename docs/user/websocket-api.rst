@@ -210,6 +210,8 @@ When the mass command itself changes, for example when it moves from
         "group": "<uuid>",               // Device group target, null when not used
         "location": "<uuid>",            // Location target, null when not used
         "status": "<string>",            // "idle", "in-progress", "success" or "failed"
+        "display_status": "<string>",    // "partial-success" when failed but some
+                                         // commands succeeded, otherwise "status"
         "created": "<string>",           // ISO 8601 timestamp
         "modified": "<string>",          // ISO 8601 timestamp
         "affected_devices": <integer>,   // Number of devices the command runs on
@@ -220,10 +222,7 @@ When the mass command itself changes, for example when it moves from
 
 The status and the timestamps are sent as they are stored, without
 translation or formatting, so that each client can render them with its
-own language and time zone. Command rows carry ``modified_display`` as
-well, which is the same timestamp already formatted with the locale and
-the time zone of the server: the admin uses it so that a row updated over
-the websocket reads exactly like the rows rendered with the page.
+own language and time zone.
 
 When the command of one device changes:
 
@@ -242,8 +241,6 @@ When the command of one device changes:
                                          // characters, as in "batch_state"
         "created": "<string>",           // ISO 8601 timestamp
         "modified": "<string>",          // ISO 8601 timestamp
-        "modified_display": "<string>",  // Modified, formatted by the server with its
-                                         // own locale and time zone
         "index": <integer>,              // Position of the row, sent only for new commands
         "affected_devices": <integer>,   // Commands created so far, sent with "index"
         "total_rows": <integer>          // Affected plus skipped devices, sent with "index"
@@ -281,8 +278,9 @@ The server replies with one message holding that page:
     {
         "type": "batch_state",
         "batch_status": { /* ... */ },   // Batch serializer fields, including
-                                         // the command type, but without
-                                         // "skipped_devices" or "total_rows"
+                                         // the command type and "display_status",
+                                         // but without "skipped_devices" or
+                                         // "total_rows"
         "commands": [ /* ... */ ],       // Rows of the requested page. Command
                                          // rows include the command type and omit
                                          // event-only fields such as "index".

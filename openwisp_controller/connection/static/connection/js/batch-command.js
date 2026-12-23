@@ -5,6 +5,7 @@ const FILTERED_REFRESH_DELAY = 1000;
 const DEVICE_URL_PLACEHOLDER = "00000000-0000-0000-0000-000000000000";
 let filteredRefreshTimeout = null;
 let overlayDevice = null;
+let overlayCommand = null;
 let overlayRequest = 0;
 let overlayOpener = null;
 
@@ -185,6 +186,9 @@ function handleBatchStateMessage($, data) {
   // the snapshot is built with the filters this page is showing, so it is the
   // authoritative content of the table: rows missing from it no longer belong
   reconcileRows($, data.commands);
+  if (overlayDevice) {
+    loadCommandDetails($, overlayDevice, overlayCommand);
+  }
 }
 
 function reconcileRows($, commands) {
@@ -197,7 +201,6 @@ function reconcileRows($, commands) {
     } else {
       insertRow($, command);
     }
-    refreshCommandOverlay($, command);
   });
   $("#result_list tbody tr[data-device-pk]").each(function () {
     if (!devices[String($(this).data("device-pk"))]) {
@@ -228,10 +231,6 @@ function renderCommand($, data) {
     insertRow($, data);
   }
   // otherwise the row is on another page, the server renders it there
-  refreshCommandOverlay($, data);
-}
-
-function refreshCommandOverlay($, data) {
   if (overlayDevice === String(data.device) && data.id) {
     loadCommandDetails($, overlayDevice, String(data.id));
   }
@@ -446,6 +445,7 @@ function initCommandOverlay($) {
 function openCommandOverlay($, devicePk, commandPk, deviceName) {
   const $overlay = $("#command-overlay");
   overlayDevice = devicePk;
+  overlayCommand = commandPk;
   $overlay.find("[data-field]").text("-");
   $overlay.find(".command-overlay-dialog").addClass("is-loading");
   $overlay
@@ -462,10 +462,13 @@ function closeCommandOverlay($) {
   overlayDevice = null;
   overlayRequest += 1;
   $("#command-overlay").addClass("ow-hide");
+  const $rowLink = $("#batch-command-row-" + devicePk + " td:last-child a");
   if (overlayOpener && document.contains(overlayOpener)) {
     overlayOpener.focus();
+  } else if ($rowLink.length) {
+    $rowLink.trigger("focus");
   } else {
-    $("#batch-command-row-" + devicePk + " td:last-child a").trigger("focus");
+    $("#commands").trigger("focus");
   }
   overlayOpener = null;
 }

@@ -1954,11 +1954,27 @@ class TestBatchCommandLiveUpdates(BatchCommandAdminMixin, ChannelsLiveServerTest
             lambda driver: self._overlay_field("status") == "failed",
             message="the overlay of a failed command never loaded",
         )
-        Command.objects.filter(pk=commands[1].pk).update(output="changed offline")
+        Command.objects.filter(pk=commands[1].pk).update(
+            status="success", output="changed offline"
+        )
         self.web_driver.execute_script("window.batchCommandWebSocket.refresh();")
         self._wait_for_update(
             lambda driver: self._overlay_field("output") == "changed offline",
             message="the open overlay was not refreshed after reconnecting",
+        )
+        self.assertEqual(self._overlay_field("status"), "success")
+        self._wait_for_update(
+            lambda driver: not driver.find_elements(
+                By.ID, f"batch-command-row-{commands[1].device_id}"
+            ),
+            message="the row which left the filter was never removed",
+        )
+        self.web_driver.switch_to.active_element.send_keys(Keys.ESCAPE)
+        self.wait_for_invisibility(By.ID, "command-overlay")
+        self.assertEqual(
+            self.web_driver.switch_to.active_element.get_attribute("id"),
+            "commands",
+            "Without its row, closing the overlay should focus the table title.",
         )
         self.assertEqual(self.get_browser_errors(), [])
 
