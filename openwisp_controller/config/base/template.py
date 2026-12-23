@@ -2,6 +2,8 @@ import json
 import logging
 from collections import OrderedDict
 from copy import copy
+from itertools import groupby
+from operator import attrgetter
 
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.core.serializers.json import DjangoJSONEncoder
@@ -250,26 +252,29 @@ class AbstractTemplate(ShareableOrgMixinUniqueName, BaseConfig):
 
     def get_default_combinations(self):
         """
-        Yields the sets of default templates which end up on the same
+        Yields the groups of default templates which end up on the same
         devices as this one: one per organization for shared templates.
         May be overridden to implement different rules.
         """
-        queryset = self.__class__.objects.filter(default=True).exclude(pk=self.pk)
+        # the related objects of the VPN are used in get_context()
+        queryset = (
+            self.__class__.objects.filter(default=True, backend=self.backend)
+            .exclude(pk=self.pk)
+            .select_related("vpn__ca", "vpn__ip", "vpn__subnet")
+        )
         if self.organization_id:
             yield get_default_templates_queryset(
-                self.organization_id, backend=self.backend, queryset=queryset
+                self.organization_id, queryset=queryset
             )
             return
-        queryset = queryset.filter(backend=self.backend)
-        yield queryset.filter(organization=None)
-        org_ids = (
-            queryset.exclude(organization=None)
-            .order_by()
-            .values_list("organization_id", flat=True)
-            .distinct()
-        )
-        for org_id in org_ids.iterator():
-            yield get_default_templates_queryset(org_id, queryset=queryset)
+        shared = list(queryset.filter(organization=None))
+        yield shared
+        # grouped in python to avoid one query per organization
+        org_templates = queryset.exclude(organization=None).order_by("organization_id")
+        for _org_id, templates in groupby(
+            org_templates.iterator(), key=attrgetter("organization_id")
+        ):
+            yield [*shared, *templates]
 
     def _validate_default_combinations(self):
         """
@@ -278,13 +283,15 @@ class AbstractTemplate(ShareableOrgMixinUniqueName, BaseConfig):
         """
         if not self.default or not self.backend:
             return
-        for queryset in self.get_default_combinations():
-            templates = list(queryset)
+        for combination in self.get_default_combinations():
+            templates = list(combination)
             if not templates:
                 continue
-            # same order used by get_default_templates_queryset()
+            # same order used by get_default_templates_queryset(),
+            # the name may be None because clean() is executed
+            # also when the validation of the single fields fails
             templates = sorted(
-                templates + [self], key=lambda t: (not t.required, t.name)
+                templates + [self], key=lambda t: (not t.required, t.name or "")
             )
             context = {}
             for template in templates:

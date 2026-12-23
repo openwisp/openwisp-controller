@@ -253,6 +253,92 @@ class TestTemplate(CreateConfigTemplateMixin, TestVpnX509Mixin, TestCase):
                 )
             self.assertIn("org2-default", context.exception.messages[0])
 
+        with self.subTest("conflicting shared templates"):
+            Template.objects.exclude(organization=None).delete()
+            self._create_template(
+                name="shared-1",
+                organization=None,
+                default=True,
+                config={"custom_section": {"a": 1}},
+            )
+            with self.assertRaises(ValidationError) as context:
+                self._create_template(
+                    name="shared-2",
+                    organization=None,
+                    default=True,
+                    config=conflicting,
+                )
+            self.assertIn("shared-1", context.exception.messages[0])
+
+    def test_default_templates_conflict_edit(self):
+        template = self._create_template(
+            name="default-1", default=True, config={"custom_section": {"a": 1}}
+        )
+
+        with self.subTest("not compared with its own stored version"):
+            template.config = {"custom_section": ["b"]}
+            template.full_clean()
+            template.save()
+
+        with self.subTest("edit conflicting with another default template"):
+            self._create_template(
+                name="default-2", default=True, config={"custom_section": ["c"]}
+            )
+            template.config = {"custom_section": {"a": 1}}
+            with self.assertRaises(ValidationError) as context:
+                template.full_clean()
+            self.assertIn("(default-2)", context.exception.messages[0])
+
+    def test_default_templates_conflict_schema(self):
+        # the templates can be merged, but the variable overridden by
+        # the second one makes the result invalid according to the schema
+        self._create_template(
+            name="default-1",
+            default=True,
+            default_values={"ifname": "lan"},
+            config={"interfaces": [{"name": "{{ ifname }}", "type": "ethernet"}]},
+        )
+        with self.assertRaises(ValidationError) as context:
+            self._create_template(
+                name="default-2",
+                default=True,
+                default_values={"ifname": "longer-than-15-characters"},
+                config={"general": {"timezone": "UTC"}},
+            )
+        message = context.exception.messages[0]
+        self.assertIn("(default-1)", message)
+        self.assertIn("Invalid configuration triggered by", message)
+
+    def test_default_templates_conflict_missing_name(self):
+        self._create_template(name="default-1", default=True)
+        template = Template(
+            name=None,
+            backend="netjsonconfig.OpenWrt",
+            default=True,
+            config={"general": {"timezone": "UTC"}},
+        )
+        with self.assertRaises(ValidationError) as context:
+            template.full_clean()
+        self.assertEqual(list(context.exception.message_dict), ["name"])
+
+    def test_default_templates_conflict_queries(self):
+        vpn = self._create_vpn()
+        shared = self._create_template(name="shared", organization=None, default=True)
+        for index in range(3):
+            org = self._create_org(name=f"org-{index}", slug=f"org-{index}")
+            self._create_template(name="default", organization=org, default=True)
+            self._create_template(
+                name="vpn-client",
+                organization=org,
+                type="vpn",
+                vpn=vpn,
+                default=True,
+                config={},
+            )
+        # one for shared templates, one for the templates of all organizations
+        with self.assertNumQueries(2):
+            shared._validate_default_combinations()
+
     def test_vpn_missing(self):
         try:
             self._create_template(type="vpn")
