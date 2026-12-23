@@ -44,6 +44,17 @@ logger = logging.getLogger(__name__)
 SSH_CONNECTOR = "openwisp_controller.connection.connectors.ssh.Ssh"
 
 
+def _ssh_connectors():
+    # projects may register their own Ssh subclasses in OPENWISP_CONNECTORS
+    from ..connectors.ssh import Ssh
+
+    return [
+        path
+        for path, _ in app_settings.CONNECTORS
+        if issubclass(import_string(path), Ssh)
+    ]
+
+
 def _save_without_resurrecting(instance, update_fields=None):
     """
     Save an existing object without recreating it if its row was deleted by a
@@ -552,7 +563,7 @@ class AbstractCommand(TimeStampedEditableModel):
         if not connections.exists():
             raise ValidationError({"device": _("Device has no credentials assigned.")})
         if not connections.filter(
-            enabled=True, credentials__connector=SSH_CONNECTOR
+            enabled=True, credentials__connector__in=_ssh_connectors()
         ).exists():
             raise ValidationError(
                 {"device": _("Device has no enabled SSH connection.")}

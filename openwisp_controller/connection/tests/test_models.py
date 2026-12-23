@@ -710,6 +710,17 @@ HZAAAAgAhZz8ve4sK9Wbopq43Cu2kQDgX4NoA6W+FCmxCKf5AhYIzYQxIqyCazd7MrjCwS""",
             ["Device has no enabled SSH connection."],
         )
 
+    def test_command_validation_custom_ssh_connector(self):
+        custom = "openwisp_controller.connection.connectors.openwrt.ssh.OpenWrt"
+        dc = self._create_device_connection()
+        Credentials.objects.filter(pk=dc.credentials_id).update(connector=custom)
+        command = Command(
+            device=dc.device, type="custom", input={"command": "echo test"}
+        )
+        connectors = app_settings.CONNECTORS + ((custom, "Custom SSH"),)
+        with mock.patch.object(app_settings, "CONNECTORS", connectors):
+            command.full_clean()
+
     def test_command_validation_deactivated_device(self):
         dc = self._create_device_connection()
 
