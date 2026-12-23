@@ -177,20 +177,38 @@ class TestTemplate(CreateConfigTemplateMixin, TestVpnX509Mixin, TestCase):
         )
 
     def test_default_templates_conflict_device_variables(self):
-        # the name of the device always wins over the default values,
-        # which are used only to validate the template defining them
-        self._create_template(
-            name="default-1",
-            default=True,
-            default_values={"name": "lan"},
-            config={"interfaces": [{"name": "{{ name }}", "type": "ethernet"}]},
-        )
-        self._create_template(
-            name="default-2",
-            default=True,
-            default_values={"name": "longer-than-15-characters"},
-            config={"general": {"timezone": "UTC"}},
-        )
+        def _create(name, default_name, interface=None, **kwargs):
+            config = {"general": {"timezone": "UTC"}}
+            if interface:
+                config = {
+                    "interfaces": [{"name": interface, "type": "ethernet", **kwargs}]
+                }
+            return self._create_template(
+                name=name,
+                default=True,
+                default_values={"name": default_name},
+                config=config,
+            )
+
+        with self.subTest("default value of a template not using the variable"):
+            # the name of the device always wins over the default values
+            _create("default-1", "lan", "{{ name }}")
+            _create("default-2", "longer-than-15-characters")
+            Template.objects.all().delete()
+
+        with self.subTest("conflict on the same variable with different defaults"):
+            # devices merge the templates before evaluating the variables
+            _create("default-1", "lan", "{{ name }}", custom=[])
+            with self.assertRaises(ValidationError) as context:
+                _create("default-2", "wan", "{{ name }}", custom={})
+            self.assertIn(
+                "Incompatible type for 'custom'", context.exception.messages[0]
+            )
+            Template.objects.all().delete()
+
+        with self.subTest("default value equal to a literal is not a conflict"):
+            _create("default-1", "lan", "{{ name }}", custom=[])
+            _create("default-2", "wan", "lan", custom={})
 
     def test_default_templates_conflict_vpn(self):
         # VPN client templates use variables provided by the VPN server

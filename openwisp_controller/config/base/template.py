@@ -1,7 +1,7 @@
 import json
 import logging
 from collections import OrderedDict
-from copy import copy, deepcopy
+from copy import copy
 from itertools import groupby
 from operator import attrgetter
 
@@ -11,7 +11,7 @@ from django.db import models, transaction
 from django.db.models import JSONField
 from django.utils.translation import gettext_lazy as _
 from netjsonconfig.exceptions import ValidationError as NetjsonconfigValidationError
-from netjsonconfig.utils import evaluate_vars
+from netjsonconfig.utils import var_pattern
 from swapper import get_model_name, load_model
 from taggit.managers import TaggableManager
 
@@ -294,24 +294,21 @@ class AbstractTemplate(ShareableOrgMixinUniqueName, BaseConfig):
             templates = sorted(
                 templates + [self], key=lambda t: (not t.required, t.name)
             )
-            configs = []
             context = {}
             for template in templates:
                 template_context = template.get_context()
-                # the device overrides these variables, so the default
-                # of a template must not leak into the other templates
-                device_context = {
-                    key: template_context.pop(key)
-                    for key in Config._device_variables
-                    if key in template_context
-                }
-                configs.append(evaluate_vars(deepcopy(template.config), device_context))
+                # the device overrides these variables, so their default
+                # values matter only for the templates which use them
+                used = var_pattern.findall(json.dumps(template.config))
+                for key in Config._device_variables:
+                    if key not in used:
+                        template_context.pop(key, None)
                 context.update(template_context)
             try:
                 Config._validate_unique_vpns(t for t in templates if t.type == "vpn")
                 backend = self.backend_class(
                     config={},
-                    templates=configs,
+                    templates=[template.config for template in templates],
                     context=context,
                 )
                 # same as on devices, eg: VPN servers sharing the same CA
