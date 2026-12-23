@@ -2162,56 +2162,6 @@ HZAAAAgAhZz8ve4sK9Wbopq43Cu2kQDgX4NoA6W+FCmxCKf5AhYIzYQxIqyCazd7MrjCwS""",
             batch2.refresh_from_db()
             self.assertEqual(batch2.modified, initial_modified)
 
-    def test_batch_command_display_status(self):
-        org = self._get_org()
-        device = self._create_device(organization=org)
-        self._create_config(device=device)
-        dc = self._create_device_connection(device=device)
-        batch = self._create_batch_command(organization=org)
-        command = Command.objects.create(
-            batch_command=batch,
-            device=device,
-            connection=dc,
-            type=batch.type,
-            input={"command": "echo test"},
-            status="failed",
-        )
-
-        with self.subTest("all failed shows failed"):
-            batch.calculate_and_update_status()
-            batch.refresh_from_db()
-            self.assertEqual(batch.status, "failed")
-            self.assertEqual(batch.display_status, "failed")
-            self.assertEqual(batch.display_status_label, "failed")
-
-        with self.subTest("some succeeded shows partial success"):
-            Command.objects.filter(pk=command.pk).update(status="success")
-            batch.skipped_devices = {
-                str(uuid4()): {"name": "device2", "error": "no credentials"}
-            }
-            batch.save(update_fields=["skipped_devices"])
-            batch.calculate_and_update_status()
-            batch.refresh_from_db()
-            self.assertEqual(batch.status, "failed")
-            self.assertEqual(batch.display_status, "partial-success")
-            self.assertEqual(batch.display_status_label, "partial success")
-
-        with self.subTest("other statuses are unchanged"):
-            for status in ["idle", "in-progress", "success"]:
-                batch.status = status
-                self.assertEqual(batch.display_status, status)
-
-        with self.subTest("websocket payload includes display status"):
-            BatchCommand.objects.filter(pk=batch.pk).update(status="in-progress")
-            batch.refresh_from_db()
-            with mock.patch.object(
-                handlers, "send_batch_command_websocket_event"
-            ) as publish:
-                batch.calculate_and_update_status()
-            payload = publish.call_args[0][1]
-            self.assertEqual(payload["status"], "failed")
-            self.assertEqual(payload["display_status"], "partial-success")
-
     def test_batch_command_status_rejects_a_stale_calculation(self):
         org = self._get_org()
         device = self._create_device(organization=org)

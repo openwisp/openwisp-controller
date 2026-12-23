@@ -121,8 +121,6 @@ device, updated in real time, as shown in the GIF below:
 - The output column shows only the last line of the output, limited to 100
   characters.
 - If any device fails or is skipped, the mass command is marked as failed.
-  If at least one command succeeded, the page shows it as *partial
-  success* instead.
 - Click *View Full Output*, or the device name, to see the full output and
   the details of a command in an overlay, without leaving the page.
 - Past mass commands are listed in *Network Operations* > *Mass commands*.

@@ -111,23 +111,22 @@ function getStatusLabel(status) {
 }
 
 function handleBatchStatusMessage($, data, websocket) {
-  const status = data.display_status || data.status;
   const $status = $(".field-colored_status .readonly .command-status");
-  if ($status.length && status) {
+  if ($status.length && data.status) {
     $status
       .removeClass()
-      .addClass("command-status " + status)
-      .text(getStatusLabel(status));
+      .addClass("command-status " + data.status)
+      .text(getStatusLabel(data.status));
   }
   updateSkippedDevices($, data);
   updateTotals($, data.affected_devices, data.total_rows);
-  if (status) {
+  if (data.status) {
     announceUpdate(
       $,
       interpolate(
         gettext("Mass command status: %(status)s"),
         {
-          status: getStatusLabel(status),
+          status: getStatusLabel(data.status),
         },
         true,
       ),

@@ -1759,52 +1759,6 @@ class TestBatchCommandAdmin(BatchCommandMixin, TestCase):
             response = self.client.get(url, {"status": "success"})
             self.assertTrue(response.context["has_active_filters"])
 
-    def test_partial_success_status(self):
-        org = self._get_org()
-        devices = [
-            self._create_device(
-                name=f"partial{index}",
-                mac_address=f"00:11:22:33:66:{index:02x}",
-                organization=org,
-            )
-            for index in range(2)
-        ]
-        partial = self._create_batch_command(organization=org, label="partial")
-        commands = self._create_commands(partial, devices)
-        Command.objects.filter(pk=commands[0].pk).update(status="success")
-        Command.objects.filter(pk=commands[1].pk).update(status="failed")
-        failed = self._create_batch_command(organization=org, label="failed")
-        with patch.object(Command, "_schedule_command"):
-            for command in commands:
-                self._create_command(
-                    device_conn=command.connection, batch_command=failed
-                )
-        failed.batch_commands.update(status="failed")
-        partial.calculate_and_update_status()
-        failed.calculate_and_update_status()
-        partial_html = (
-            '<span class="command-status partial-success">partial success</span>'
-        )
-        failed_html = '<span class="command-status failed">failed</span>'
-        self._login()
-
-        with self.subTest("changelist"):
-            response = self.client.get(self.changelist_url)
-            self.assertContains(response, partial_html, html=True)
-            self.assertContains(response, failed_html, html=True)
-
-        for batch, html in [(partial, partial_html), (failed, failed_html)]:
-            with self.subTest(f"change page of {batch.label}"):
-                url = reverse(
-                    f"admin:{self.app_label}_batchcommand_change", args=[batch.pk]
-                )
-                response = self.client.get(url)
-                self.assertContains(response, html, html=True)
-                self.assertEqual(
-                    response.context["status_labels"]["partial-success"],
-                    "partial success",
-                )
-
     def test_change_view_display_fields(self):
         org = self._get_org()
         org2 = self._create_org(name="org2", slug="org2")

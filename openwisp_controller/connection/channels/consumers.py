@@ -112,7 +112,6 @@ class BatchCommandConsumer(BaseDeviceConsumer):
             return
         filters = BatchCommand.normalize_filters(filters)
         batch_status = BatchCommandSerializer(batch).data
-        batch_status["display_status"] = batch.display_status
         batch_status["affected_devices"] = batch.affected_devices
         # The snapshot sends a bounded preview, not the complete map.
         batch_status.pop("skipped_devices", None)

@@ -203,14 +203,20 @@
       </div>
       <div class="form-row">
         <div class="flex-container">
-          <label>{% trans "Type" %}:</label>
-          <div class="readonly"><span data-field="type"></span></div>
+          <label>{% trans "Input" %}:</label>
+          <div class="readonly"><span data-field="input"></span></div>
         </div>
       </div>
       <div class="form-row">
         <div class="flex-container">
-          <label>{% trans "Input" %}:</label>
-          <div class="readonly"><span data-field="input"></span></div>
+          <label>{% trans "Output" %}:</label>
+          <div class="readonly command-output"><pre class="command-overlay-output" data-field="output"></pre></div>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="flex-container">
+          <label>{% trans "Type" %}:</label>
+          <div class="readonly"><span data-field="type"></span></div>
         </div>
       </div>
       <div class="form-row">
@@ -223,12 +229,6 @@
         <div class="flex-container">
           <label>{% trans "Modified" %}:</label>
           <div class="readonly"><span data-field="modified"></span></div>
-        </div>
-      </div>
-      <div class="form-row">
-        <div class="flex-container">
-          <label>{% trans "Output" %}:</label>
-          <div class="readonly command-output"><pre class="command-overlay-output" data-field="output"></pre></div>
         </div>
       </div>
     </fieldset>

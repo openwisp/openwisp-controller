@@ -1024,21 +1024,6 @@ class AbstractBatchCommand(ValidateOrgMixin, TimeStampedEditableModel):
     def failed(self):
         return self.batch_commands.filter(status="failed").count()
 
-    @property
-    def display_status(self):
-        if self.status != "failed":
-            return self.status
-        has_success = getattr(self, "_has_success", None)
-        if has_success is None:
-            has_success = self.batch_commands.filter(status="success").exists()
-        return "partial-success" if has_success else self.status
-
-    @property
-    def display_status_label(self):
-        if self.display_status == "partial-success":
-            return _("partial success")
-        return self.get_status_display()
-
     @staticmethod
     def _validate_device_org(device, organization_id):
         if organization_id and device.organization_id != organization_id:

@@ -67,7 +67,6 @@ def batch_command_save_handler(sender, instance, **kwargs):
     try:
         batch_data = BatchCommandSerializer(instance).data
         batch_data["type"] = "batch_status"
-        batch_data["display_status"] = instance.display_status
         affected_devices = instance.affected_devices
         batch_data.pop("skipped_devices", None)
         skipped_count = instance.skipped_count

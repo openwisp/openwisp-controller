@@ -21,6 +21,3 @@ python -m pip install -U pip wheel setuptools
 python -m pip install -U -r requirements-test.txt
 python -m pip install -U -e .
 python -m pip install "${DJANGO_VERSION:?Set DJANGO_VERSION to a CI matrix value}"
-# TODO: remove once openwisp/openwisp-utils#866 is merged into the 1.4 branch.
-python -m pip install --force-reinstall --no-deps \
-    "openwisp-utils @ https://github.com/dee077/openwisp-utils/archive/refs/heads/issues/865-clear-filters-button.tar.gz"

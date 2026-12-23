@@ -12,7 +12,7 @@ from django.contrib import admin, messages
 from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied, ValidationError
 from django.core.paginator import EmptyPage, PageNotAnInteger, Paginator
-from django.db.models import Count, Exists, OuterRef, Prefetch
+from django.db.models import Count, Prefetch
 from django.http import (
     HttpResponseForbidden,
     HttpResponseNotAllowed,
@@ -1041,14 +1041,7 @@ class BatchCommandAdmin(MultitenantAdminMixin, ReadOnlyAdmin):
         return (
             super()
             .get_queryset(request)
-            .annotate(
-                _affected_devices=Count("batch_commands", distinct=True),
-                _has_success=Exists(
-                    Command.objects.filter(
-                        batch_command=OuterRef("pk"), status="success"
-                    )
-                ),
-            )
+            .annotate(_affected_devices=Count("batch_commands", distinct=True))
         )
 
     def get_object(self, request, object_id, from_field=None):
@@ -1074,10 +1067,11 @@ class BatchCommandAdmin(MultitenantAdminMixin, ReadOnlyAdmin):
 
     @admin.display(description=_("status"))
     def colored_status(self, obj):
+        css_class = f"command-status {obj.status}"
         return format_html(
-            '<span class="command-status {0}">{1}</span>',
-            obj.display_status,
-            obj.display_status_label,
+            '<span class="{0}">{1}</span>',
+            css_class,
+            obj.get_status_display(),
         )
 
     @admin.display(description=_("input"))
@@ -1313,7 +1307,6 @@ class BatchCommandAdmin(MultitenantAdminMixin, ReadOnlyAdmin):
                             *BatchCommand.STATUS_CHOICES,
                             *Command.STATUS_CHOICES,
                             ("skipped", _("skipped")),
-                            ("partial-success", _("partial success")),
                         )
                     },
                 }
