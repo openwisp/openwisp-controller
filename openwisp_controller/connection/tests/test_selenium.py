@@ -491,7 +491,15 @@ class BatchCommandAdminMixin(
             for row in self._rows()
         ]
 
+    def _wait_for_page_script(self):
+        WebDriverWait(self.web_driver, 5).until(
+            lambda driver: driver.execute_script(
+                "return window.batchCommandWebSocket !== undefined;"
+            )
+        )
+
     def _open_command_overlay(self, device_pk):
+        self._wait_for_page_script()
         self.find_element(
             by=By.CSS_SELECTOR,
             value=f"#batch-command-row-{device_pk} td:last-child a",
@@ -1130,10 +1138,13 @@ class TestBatchCommandAdmin(BatchCommandAdminMixin, StaticLiveServerTestCase):
         return self.web_driver.execute_script(
             "const top = document.getElementById('commands')"
             ".getBoundingClientRect().top;"
+            "const table = document.getElementById('result_list')"
+            ".getBoundingClientRect();"
             "const maxScroll = document.documentElement.scrollHeight"
             " - window.innerHeight;"
-            "return window.scrollY > 0"
-            " && (top < 5 || window.scrollY >= maxScroll - 1);"
+            "const atBottom = window.scrollY >= maxScroll - 1"
+            " && table.bottom > 0 && table.top < window.innerHeight;"
+            "return window.scrollY > 0 && (Math.abs(top) < 5 || atBottom);"
         )
 
     def test_batch_command_clear_filters(self):
@@ -1786,7 +1797,7 @@ class TestBatchCommandLiveUpdates(BatchCommandAdminMixin, ChannelsLiveServerTest
         )
 
         with patch.object(Command, "_schedule_command"):
-            Command.objects.create(
+            second_command = Command.objects.create(
                 batch_command=batch,
                 device=second_device,
                 type="custom",
@@ -1804,6 +1815,25 @@ class TestBatchCommandLiveUpdates(BatchCommandAdminMixin, ChannelsLiveServerTest
             ).text,
             "2 devices",
         )
+        loader = (By.CSS_SELECTOR, "#command-overlay .command-overlay-output .loader")
+        self._open_command_overlay(second_device.pk)
+        self._wait_for_update(
+            lambda driver: self._overlay_field("status") == "in progress",
+            message="the overlay of an in progress command never loaded",
+        )
+        self.wait_for_visibility(*loader)
+        second_command.status = "success"
+        second_command.output = "second output"
+        second_command._save_without_resurrecting()
+        self._wait_for_update(
+            lambda driver: self._overlay_field("output") == "second output",
+            message="the loader was never replaced by the output",
+        )
+        self.assertEqual(self.web_driver.find_elements(*loader), [])
+        self.find_element(
+            by=By.CSS_SELECTOR, value="#command-overlay .ow-dialog-close"
+        ).click()
+        self.wait_for_invisibility(By.ID, "command-overlay")
 
         command.refresh_from_db()
         self._open_command_overlay(command.device_id)
@@ -1834,6 +1864,17 @@ class TestBatchCommandLiveUpdates(BatchCommandAdminMixin, ChannelsLiveServerTest
         )
         command.refresh_from_db()
         self.assertNotIn(self._overlay_field("modified"), ["", "-"])
+        skipped = (By.CSS_SELECTOR, ".field-display_skipped_devices")
+        self.assertFalse(self.web_driver.find_element(*skipped).is_displayed())
+        batch.skipped_devices = {
+            str(uuid4()): {"name": "device-skipped", "error": "skipped error"}
+        }
+        batch.save(update_fields=["skipped_devices"])
+        self._wait_for_update(
+            lambda driver: driver.find_element(*skipped).is_displayed(),
+            message="the skipped devices pushed later were never shown",
+        )
+        self.assertIn("device-skipped: skipped error", self.find_element(*skipped).text)
         self.assertEqual(self.get_browser_errors(), [])
 
     def test_batch_command_reconnect_on_a_filtered_page(self):
@@ -1871,11 +1912,7 @@ class TestBatchCommandLiveUpdates(BatchCommandAdminMixin, ChannelsLiveServerTest
             "document.querySelector('#result_list tbody tr').remove();"
         )
         self.assertEqual(len(self._rows()), 1)
-        WebDriverWait(self.web_driver, 5).until(
-            lambda driver: driver.execute_script(
-                "return window.batchCommandWebSocket !== undefined;"
-            )
-        )
+        self._wait_for_page_script()
         self.web_driver.execute_script("window.batchCommandWebSocket.refresh();")
         self._wait_for_update(
             lambda driver: len(
@@ -1887,6 +1924,17 @@ class TestBatchCommandLiveUpdates(BatchCommandAdminMixin, ChannelsLiveServerTest
         self.assertEqual(
             self.find_element(by=By.CSS_SELECTOR, value=".paginator").text,
             "2 devices",
+        )
+        self._open_command_overlay(commands[1].device_id)
+        self._wait_for_update(
+            lambda driver: self._overlay_field("status") == "failed",
+            message="the overlay of a failed command never loaded",
+        )
+        Command.objects.filter(pk=commands[1].pk).update(output="changed offline")
+        self.web_driver.execute_script("window.batchCommandWebSocket.refresh();")
+        self._wait_for_update(
+            lambda driver: self._overlay_field("output") == "changed offline",
+            message="the open overlay was not refreshed after reconnecting",
         )
         self.assertEqual(self.get_browser_errors(), [])
 

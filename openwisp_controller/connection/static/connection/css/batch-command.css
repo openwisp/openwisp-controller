@@ -144,11 +144,34 @@
   max-height: 30vh;
   overflow: auto;
 }
+#command-overlay .command-overlay-spinner {
+  display: none;
+  position: absolute;
+  inset: 0;
+  margin: auto;
+}
+#command-overlay .is-loading .command-overlay-spinner {
+  display: block;
+}
+#command-overlay .is-loading fieldset {
+  visibility: hidden;
+}
+.command-overlay-output.in-progress {
+  overflow: hidden;
+}
+.command-overlay-loader {
+  height: 3.125em;
+  width: 3.125em;
+  margin: 0;
+}
 .skipped-devices-list {
   line-height: 1.7;
 }
 .field-display_skipped_devices .readonly.readonly {
   padding: 0;
+}
+.field-display_skipped_devices:not(:has(.skipped-devices-list)) {
+  display: none;
 }
 
 /* List Filters */

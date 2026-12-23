@@ -5,6 +5,7 @@ const FILTERED_REFRESH_DELAY = 1000;
 const DEVICE_URL_PLACEHOLDER = "00000000-0000-0000-0000-000000000000";
 let filteredRefreshTimeout = null;
 let overlayDevice = null;
+let overlayRequest = 0;
 
 django.jQuery(function ($) {
   scrollToCommands();
@@ -195,6 +196,7 @@ function reconcileRows($, commands) {
     } else {
       insertRow($, command);
     }
+    refreshCommandOverlay($, command);
   });
   $("#result_list tbody tr[data-device-pk]").each(function () {
     if (!devices[String($(this).data("device-pk"))]) {
@@ -225,6 +227,10 @@ function renderCommand($, data) {
     insertRow($, data);
   }
   // otherwise the row is on another page, the server renders it there
+  refreshCommandOverlay($, data);
+}
+
+function refreshCommandOverlay($, data) {
   if (overlayDevice === String(data.device) && data.id) {
     loadCommandDetails($, overlayDevice, String(data.id));
   }
@@ -418,8 +424,8 @@ function initCommandOverlay($) {
 function openCommandOverlay($, devicePk, commandPk, deviceName) {
   const $overlay = $("#command-overlay");
   overlayDevice = devicePk;
-  $overlay.find("[data-field]").text("");
-  $overlay.find("[data-field='output']").text(gettext("Loading…"));
+  $overlay.find("[data-field]").text("-");
+  $overlay.find(".command-overlay-dialog").addClass("is-loading");
   $overlay
     .find(".command-overlay-device")
     .text(deviceName)
@@ -431,6 +437,7 @@ function openCommandOverlay($, devicePk, commandPk, deviceName) {
 
 function closeCommandOverlay($) {
   overlayDevice = null;
+  overlayRequest += 1;
   $("#command-overlay").addClass("ow-hide");
 }
 
@@ -438,6 +445,7 @@ function loadCommandDetails($, devicePk, commandPk) {
   const path = $("#result_list")
     .attr("data-command-api-url")
     .replace(DEVICE_URL_PLACEHOLDER, devicePk);
+  const request = ++overlayRequest;
   $.ajax({
     url: `${owControllerApiHost.origin}${path}${commandPk}/`,
     dataType: "json",
@@ -447,12 +455,13 @@ function loadCommandDetails($, devicePk, commandPk) {
     crossDomain: true,
   })
     .done(function (data) {
-      if (overlayDevice === devicePk) {
+      if (request === overlayRequest) {
         renderCommandDetails($, data);
       }
     })
     .fail(function () {
-      if (overlayDevice === devicePk) {
+      if (request === overlayRequest) {
+        $("#command-overlay .command-overlay-dialog").removeClass("is-loading");
         $("#command-overlay [data-field='output']").text(
           gettext("The command details could not be loaded."),
         );
@@ -470,7 +479,14 @@ function renderCommandDetails($, data) {
     .find("[data-field='status']")
     .attr("class", "command-status " + data.status)
     .text(getStatusLabel(data.status));
-  $overlay.find("[data-field='output']").text(data.output || "-");
+  const $output = $overlay.find("[data-field='output']");
+  $output.toggleClass("in-progress", data.status === "in-progress");
+  if (data.status === "in-progress") {
+    $output.html('<div class="loader command-overlay-loader"></div>');
+  } else {
+    $output.text(data.output || "-");
+  }
+  $overlay.find(".command-overlay-dialog").removeClass("is-loading");
 }
 
 function formatDateTime(value) {

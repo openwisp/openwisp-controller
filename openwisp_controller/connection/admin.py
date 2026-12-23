@@ -1028,7 +1028,6 @@ class BatchCommandAdmin(MultitenantAdminMixin, ReadOnlyAdmin):
         empty = {
             "notes": not obj.notes,
             "formatted_input": not obj.input,
-            "display_skipped_devices": not obj.skipped_count,
             "group": not obj.group_id,
             "location": not obj.location_id,
         }

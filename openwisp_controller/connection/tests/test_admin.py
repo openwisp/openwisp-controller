@@ -1866,14 +1866,9 @@ class TestBatchCommandAdmin(BatchCommandMixin, TestCase):
                     args=[empty_batch.pk],
                 )
             )
-            for field in (
-                "notes",
-                "formatted_input",
-                "display_skipped_devices",
-                "group",
-                "location",
-            ):
+            for field in ("notes", "formatted_input", "group", "location"):
                 self.assertNotContains(response, f"field-{field}")
+            self.assertNotContains(response, 'class="skipped-devices-list"')
             group = DeviceGroup.objects.create(name="group1", organization=org)
             location = Location.objects.create(
                 name="location1", type="indoor", organization=org
@@ -1903,6 +1898,7 @@ class TestBatchCommandAdmin(BatchCommandMixin, TestCase):
                 "location",
             ):
                 self.assertContains(response, f"field-{field}")
+            self.assertContains(response, 'class="skipped-devices-list"')
 
         with self.subTest("commands of unmanaged organizations are hidden"):
             device2 = self._create_device(
