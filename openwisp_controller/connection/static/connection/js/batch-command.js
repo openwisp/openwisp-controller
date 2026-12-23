@@ -6,6 +6,7 @@ const DEVICE_URL_PLACEHOLDER = "00000000-0000-0000-0000-000000000000";
 let filteredRefreshTimeout = null;
 let overlayDevice = null;
 let overlayRequest = 0;
+let overlayOpener = null;
 
 django.jQuery(function ($) {
   scrollToCommands();
@@ -398,6 +399,7 @@ function initCommandOverlay($) {
   const $overlay = $("#command-overlay");
   $("#result_list").on("click", ".view-command-output", function (event) {
     event.preventDefault();
+    overlayOpener = this;
     const $row = $(this).closest("tr");
     openCommandOverlay(
       $,
@@ -419,6 +421,26 @@ function initCommandOverlay($) {
       closeCommandOverlay($);
     }
   });
+  $overlay.on("keydown", function (event) {
+    if (event.key !== "Tab") {
+      return;
+    }
+    const focusable = $overlay
+      .find("button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])")
+      .filter(":visible:not(:disabled)");
+    if (!focusable.length) {
+      return;
+    }
+    const first = focusable.first()[0];
+    const last = focusable.last()[0];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  });
 }
 
 function openCommandOverlay($, devicePk, commandPk, deviceName) {
@@ -436,9 +458,16 @@ function openCommandOverlay($, devicePk, commandPk, deviceName) {
 }
 
 function closeCommandOverlay($) {
+  const devicePk = overlayDevice;
   overlayDevice = null;
   overlayRequest += 1;
   $("#command-overlay").addClass("ow-hide");
+  if (overlayOpener && document.contains(overlayOpener)) {
+    overlayOpener.focus();
+  } else {
+    $("#batch-command-row-" + devicePk + " td:last-child a").trigger("focus");
+  }
+  overlayOpener = null;
 }
 
 function loadCommandDetails($, devicePk, commandPk) {

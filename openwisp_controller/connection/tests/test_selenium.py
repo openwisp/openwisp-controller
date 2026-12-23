@@ -1615,14 +1615,38 @@ class TestBatchCommandAdmin(BatchCommandAdminMixin, StaticLiveServerTestCase):
             self.wait_for_invisibility(By.ID, "command-overlay")
 
         with self.subTest("the device name opens the overlay, Escape closes it"):
-            self.find_element(
+            opener = self.find_element(
                 by=By.CSS_SELECTOR,
                 value=f"#batch-command-row-{device.pk} a.device-link",
-            ).click()
+            )
+            opener.click()
             self.wait_for_visibility(By.ID, "command-overlay")
             self.assertEqual(urlparse(self.web_driver.current_url).path, batch_url)
-            self.find_element(by=By.TAG_NAME, value="body").send_keys(Keys.ESCAPE)
+            close = self.find_element(
+                by=By.CSS_SELECTOR, value="#command-overlay .ow-dialog-close"
+            )
+            device_link = self.find_element(
+                by=By.CSS_SELECTOR, value=".command-overlay-device"
+            )
+            self.assertEqual(self.web_driver.switch_to.active_element, close)
+            for keys, expected in (
+                (Keys.TAB, device_link),
+                (Keys.TAB, close),
+                (Keys.SHIFT + Keys.TAB, device_link),
+            ):
+                self.web_driver.switch_to.active_element.send_keys(keys)
+                self.assertEqual(
+                    self.web_driver.switch_to.active_element,
+                    expected,
+                    "Tab should keep the focus inside the overlay.",
+                )
+            self.web_driver.switch_to.active_element.send_keys(Keys.ESCAPE)
             self.wait_for_invisibility(By.ID, "command-overlay")
+            self.assertEqual(
+                self.web_driver.switch_to.active_element,
+                opener,
+                "Closing the overlay should return the focus to its opener.",
+            )
 
         with self.subTest("the overlay links to the device page"):
             self._open_command_overlay(device.pk)
