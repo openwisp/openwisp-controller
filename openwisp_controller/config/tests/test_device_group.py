@@ -35,7 +35,10 @@ class TestDeviceGroup(CreateDeviceGroupMixin, CreateTemplateMixin, TestCase):
 
         with patch.object(app_settings, "DEVICE_GROUP_SCHEMA", device_group_schema):
             with self.subTest("Test for failing validation"):
-                self.assertRaises(ValidationError, self._create_device_group)
+                with self.assertRaises(ValidationError) as context:
+                    self._create_device_group()
+                self.assertIn("meta_data", context.exception.message_dict)
+                self.assertNotIn("input", context.exception.message_dict)
 
             with self.subTest("Test for passing validation"):
                 self._create_device_group(

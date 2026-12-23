@@ -71,7 +71,7 @@ class AbstractDeviceGroup(OrgMixin, TimeStampedEditableModel):
                 self.meta_data
             )
         except SchemaError as e:
-            raise ValidationError({"input": e.message})
+            raise ValidationError({"meta_data": e.message})
 
     def get_context(self):
         return deepcopy(self.context)
