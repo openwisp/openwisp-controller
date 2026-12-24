@@ -123,6 +123,48 @@ class TestDeviceAdmin(
         self.hide_loading_overlay()
         self.wait_for_visibility(By.CSS_SELECTOR, "ul.object-tools a#send-command")
 
+    def test_command_widget_ignores_unsaved_enabled_after_failed_save(self):
+        org = self._get_org()
+        device = self._create_config(organization=org).device
+        device_conn = self._create_device_connection(
+            device=device, credentials=self._create_credentials(organization=org)
+        )
+        self.login()
+        path = reverse(f"admin:{self.config_app_label}_device_change", args=[device.id])
+        send_command = "ul.object-tools a#send-command"
+
+        def submit_invalid_form_toggling_enabled():
+            self.open(path)
+            self.hide_loading_overlay()
+            self.find_element(
+                By.CSS_SELECTOR, 'a[href="#deviceconnection_set-group"]'
+            ).click()
+            self.find_element(By.NAME, "deviceconnection_set-0-enabled").click()
+            self.find_element(By.CSS_SELECTOR, 'a[href="#overview-group"]').click()
+            mac_address = self.find_element(By.NAME, "mac_address")
+            mac_address.clear()
+            mac_address.send_keys("abc")
+            self.find_element(By.NAME, "_continue").click()
+            self.wait_for_presence(By.CSS_SELECTOR, ".errornote")
+            self.hide_loading_overlay()
+            self.wait_for_presence(By.CSS_SELECTOR, send_command)
+            # The button is hidden by a ready callback queued after it is
+            # added, so let the queue drain before checking it
+            self.web_driver.execute_async_script(
+                "const done = arguments[0]; django.jQuery(() => done());"
+            )
+            return self.web_driver.find_element(By.CSS_SELECTOR, send_command)
+
+        with self.subTest("saved enabled connection keeps the widget"):
+            self.assertTrue(submit_invalid_form_toggling_enabled().is_displayed())
+            device_conn.refresh_from_db()
+            self.assertTrue(device_conn.enabled)
+
+        with self.subTest("saved disabled connection keeps it hidden"):
+            device_conn.enabled = False
+            device_conn.save()
+            self.assertFalse(submit_invalid_form_toggling_enabled().is_displayed())
+
     def test_device_form_shows_command_input_as_text(self):
         org = self._get_org()
         device_conn = self._create_device_connection(

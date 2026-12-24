@@ -106,7 +106,7 @@ function initCommandDropdown($) {
           const checkbox = $(this).find("input[name$='-enabled']");
           // Read-only rows render the saved value as an icon
           return checkbox.length
-            ? checkbox.prop("defaultChecked")
+            ? checkbox.attr("data-saved-enabled") === "true"
             : $(this).find(".field-enabled img[alt='True']").length > 0;
         }).length > 0
     );
