@@ -675,6 +675,52 @@ HZAAAAgAhZz8ve4sK9Wbopq43Cu2kQDgX4NoA6W+FCmxCKf5AhYIzYQxIqyCazd7MrjCwS""",
                 ["Device has no credentials assigned."],
             )
 
+    def test_command_validation_disabled_connection(self):
+        dc = self._create_device_connection()
+        dc.enabled = False
+        dc.save()
+        command = Command(
+            device=dc.device, type="custom", input={"command": "echo test"}
+        )
+        with self.assertRaises(ValidationError) as context_manager:
+            command.full_clean()
+        self.assertEqual(
+            context_manager.exception.message_dict["device"],
+            ["Device has no enabled SSH connection."],
+        )
+
+    def test_command_validation_only_non_ssh_connection_enabled(self):
+        dc = self._create_device_connection()
+        dc.enabled = False
+        dc.save()
+        snmp_credentials = self._create_credentials(
+            name="snmp credentials",
+            connector=app_settings.CONNECTORS[1][0],
+            params={"community": "public", "agent": "my-agent", "port": 161},
+            organization=dc.device.organization,
+        )
+        self._create_device_connection(device=dc.device, credentials=snmp_credentials)
+        command = Command(
+            device=dc.device, type="custom", input={"command": "echo test"}
+        )
+        with self.assertRaises(ValidationError) as context_manager:
+            command.full_clean()
+        self.assertEqual(
+            context_manager.exception.message_dict["device"],
+            ["Device has no enabled SSH connection."],
+        )
+
+    def test_command_validation_custom_ssh_connector(self):
+        custom = "openwisp_controller.connection.connectors.openwrt.ssh.OpenWrt"
+        dc = self._create_device_connection()
+        Credentials.objects.filter(pk=dc.credentials_id).update(connector=custom)
+        command = Command(
+            device=dc.device, type="custom", input={"command": "echo test"}
+        )
+        connectors = app_settings.CONNECTORS + ((custom, "Custom SSH"),)
+        with mock.patch.object(app_settings, "CONNECTORS", connectors):
+            command.full_clean()
+
     def test_command_validation_deactivated_device(self):
         dc = self._create_device_connection()
 
@@ -765,6 +811,24 @@ HZAAAAgAhZz8ve4sK9Wbopq43Cu2kQDgX4NoA6W+FCmxCKf5AhYIzYQxIqyCazd7MrjCwS""",
         self.assertEqual(command.status, "failed")
         info = 'Command "cat /tmp/doesntexist" returned non-zero exit code: 1'
         self.assertEqual(command.output, f"{stdout}\n{stderr}\n{info}\n")
+
+    def test_execute_command_connection_disabled_after_creation(self):
+        dc = self._create_device_connection()
+        command = Command(
+            device=dc.device,
+            type="custom",
+            input={"command": "echo test"},
+        )
+        command.full_clean()
+        command.save()
+        # the connection is disabled while the command is still queued
+        dc.enabled = False
+        dc.save()
+        command = Command.objects.get(pk=command.pk)
+        command.execute()
+        command.refresh_from_db()
+        self.assertEqual(command.status, "failed")
+        self.assertIn("No enabled SSH connection available.", command.output)
 
     def test_execute_command_failure_connection_failed(self):
         dc = self._create_device_connection()

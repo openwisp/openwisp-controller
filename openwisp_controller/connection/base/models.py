@@ -41,6 +41,19 @@ from ..tasks import (
 
 logger = logging.getLogger(__name__)
 
+SSH_CONNECTOR = "openwisp_controller.connection.connectors.ssh.Ssh"
+
+
+def _ssh_connectors():
+    # projects may register their own Ssh subclasses in OPENWISP_CONNECTORS
+    from ..connectors.ssh import Ssh
+
+    return [
+        path
+        for path, _ in app_settings.CONNECTORS
+        if issubclass(import_string(path), Ssh)
+    ]
+
 
 def _save_without_resurrecting(instance, update_fields=None):
     """
@@ -299,9 +312,7 @@ class AbstractDeviceConnection(ConnectorMixin, TimeStampedEditableModel):
         self._initial_failure_reason = self.failure_reason
 
     @classmethod
-    def get_working_connection(
-        cls, device, connector="openwisp_controller.connection.connectors.ssh.Ssh"
-    ):
+    def get_working_connection(cls, device, connector=SSH_CONNECTOR):
         # Deactivated devices are not filtered out here on purpose: a device that
         # is still "deactivating" needs one last connection so the cleared
         # configuration can be pushed to it. connect() below refuses fully
@@ -545,9 +556,18 @@ class AbstractCommand(TimeStampedEditableModel):
             raise ValidationError({"input": e.message})
 
     def _verify_connection(self):
-        """Raises validation error if device has no connection and credentials."""
-        if self.device and not self.device.deviceconnection_set.exists():
+        """Raises validation error if device has no usable connection."""
+        if not self.device:
+            return
+        connections = self.device.deviceconnection_set
+        if not connections.exists():
             raise ValidationError({"device": _("Device has no credentials assigned.")})
+        if not connections.filter(
+            enabled=True, credentials__connector__in=_ssh_connectors()
+        ).exists():
+            raise ValidationError(
+                {"device": _("Device has no enabled SSH connection.")}
+            )
 
     def _verify_command_type_allowed(self):
         """Raises validation error if command type is not allowed."""
@@ -665,7 +685,8 @@ class AbstractCommand(TimeStampedEditableModel):
             # because the system couldn't connect to the device
             if exit_code is None:
                 self.status = "failed"
-                self.output = self.connection.failure_reason
+                if self.connection:
+                    self.output = self.connection.failure_reason
             # one command failed
             elif exit_code != 0:
                 self.status = "failed"
@@ -687,6 +708,11 @@ class AbstractCommand(TimeStampedEditableModel):
                 )
             except NoWorkingDeviceConnectionError as error:
                 self.connection = error.connection
+                # no enabled connection exists, e.g. it was disabled after
+                # the command was queued
+                if self.connection is None:
+                    self._add_output(gettext("No enabled SSH connection available."))
+                    return None
         else:
             self.connection.connect()
         # if couldn't connect to device, stop here
