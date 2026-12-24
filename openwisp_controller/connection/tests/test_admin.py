@@ -121,6 +121,26 @@ class TestConnectionAdmin(TestAdminMixin, CreateConnectionsMixin, TestCase):
             select_widget=True,
         )
 
+    def test_connection_inline_saved_enabled_attr(self):
+        device_conn = self._create_device_connection()
+        self._login()
+        response = self.client.get(
+            reverse(
+                f"admin:{self.config_app_label}_device_change",
+                args=[device_conn.device_id],
+            )
+        )
+        html = response.content.decode()
+        saved = re.search(
+            r'<input[^>]*name="deviceconnection_set-0-enabled"[^>]*>', html
+        )
+        self.assertIn('data-saved-enabled="true"', saved.group())
+        # The empty row is unsaved, even though its UUID pk is already set
+        empty = re.search(
+            r'<input[^>]*name="deviceconnection_set-__prefix__-enabled"[^>]*>', html
+        )
+        self.assertNotIn("data-saved-enabled", empty.group())
+
     def test_credentials_jsonschema_widget_media(self):
         widget = CredentialsSchemaWidget()
         html = widget.media.render()

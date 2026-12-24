@@ -68,7 +68,7 @@ class DeviceConnectionInlineForm(forms.ModelForm):
         # A failed save re-renders the submitted checkbox value, so expose
         # the saved one for the "Send Command" button (see commands.js)
         enabled = self.fields.get("enabled")
-        if enabled and self.instance.pk:
+        if enabled and not self.instance._state.adding:
             enabled.widget.attrs["data-saved-enabled"] = str(
                 self.instance.enabled
             ).lower()
