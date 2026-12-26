@@ -1,4 +1,5 @@
 import uuid
+from ipaddress import ip_network
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -568,6 +569,32 @@ class TestSubnetDivisionRule(
         self.assertLessEqual(len(queries), 11)
         self.assertTrue(Subnet.objects.filter(pk=candidate.pk).exists())
         self.assertEqual(Subnet.objects.filter(master_subnet=candidate).count(), 101)
+
+    def test_cleanup_pages_through_wide_subtrees(self):
+        candidate = self._create_subnet(subnet="10.6.0.0/16", organization=self.org)
+        for number in range(101):
+            self._create_subnet(
+                subnet=f"10.6.{number}.0/24",
+                organization=self.org,
+                master_subnet=candidate,
+            )
+        # Only a grandchild under the last child (second batch of children)
+        # is protected: the walk must page past the first 100 children.
+        last_child = (
+            Subnet.objects.filter(master_subnet=candidate).order_by("pk").last()
+        )
+        grandchild = self._create_subnet(
+            subnet=str(next(ip_network(str(last_child.subnet)).subnets(new_prefix=25))),
+            organization=self.org,
+            master_subnet=last_child,
+        )
+        rule = self._get_vpn_subdivision_rule(label="VPNsurviving")
+        SubnetDivisionIndex.objects.create(subnet=candidate, keyword="orphan")
+        SubnetDivisionIndex.objects.create(
+            rule=rule, subnet=grandchild, keyword="surviving"
+        )
+        rule.delete_provisioned_subnets()
+        self.assertTrue(Subnet.objects.filter(pk=candidate.pk).exists())
 
     def test_cleanup_multiple_candidate_batches(self):
         subnets = [

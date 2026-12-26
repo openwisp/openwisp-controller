@@ -62,7 +62,7 @@ class SubnetDivisionConfig(AppConfig):
         # subnet cascade, which leaves the configurations in place) must
         # still be guarded.
         # ``origin`` is the model instance or queryset ``delete()`` was
-        # called on (Django >= 4.0).
+        # called on (Django >= 4.1).
         Organization = load_model("openwisp_users", "Organization")
         origin_model = getattr(origin, "model", None) or type(origin)
         if isinstance(origin_model, type) and issubclass(origin_model, Organization):

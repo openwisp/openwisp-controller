@@ -246,33 +246,47 @@ class AbstractSubnetDivisionRule(TimeStampedEditableModel, OrgMixin):
             id__in=SubnetDivisionIndex.objects.filter(rule_id=None).values("subnet_id")
         )
 
+        def has_protection(subnet_ids):
+            index_protected = SubnetDivisionIndex.objects.filter(
+                rule_id__isnull=False
+            ).filter(
+                models.Q(subnet_id__in=subnet_ids)
+                | models.Q(ip__subnet_id__in=subnet_ids)
+            )
+            return (
+                index_protected.exists()
+                or SubnetDivisionRule.objects.filter(
+                    master_subnet_id__in=subnet_ids
+                ).exists()
+            )
+
         def is_protected(candidate_id):
-            pending = [candidate_id]
-            visited = set()
-            while pending:
-                subnet_ids = set(pending[-100:]) - visited
-                del pending[-100:]
-                if not subnet_ids:
+            if has_protection([candidate_id]):
+                return True
+            # Depth-first walk over descendants. Each stack frame holds one
+            # batch of at most 100 subnets plus a cursor over their children,
+            # so memory grows with tree depth, not with the subtree size.
+            stack = [([candidate_id], None)]
+            while stack:
+                parent_ids, last_child = stack[-1]
+                children = Subnet.objects.filter(
+                    master_subnet_id__in=parent_ids
+                ).order_by("pk")
+                if last_child is not None:
+                    children = children.filter(pk__gt=last_child)
+                child_ids = list(children.values_list("pk", flat=True)[:100])
+                if not child_ids:
+                    stack.pop()
                     continue
-                visited.update(subnet_ids)
-                index_protected = SubnetDivisionIndex.objects.filter(
-                    rule_id__isnull=False
-                ).filter(
-                    models.Q(subnet_id__in=subnet_ids)
-                    | models.Q(ip__subnet_id__in=subnet_ids)
-                )
-                if (
-                    index_protected.exists()
-                    or SubnetDivisionRule.objects.filter(
-                        master_subnet_id__in=subnet_ids
-                    ).exists()
-                ):
+                stack[-1] = (parent_ids, child_ids[-1])
+                if has_protection(child_ids):
                     return True
-                pending.extend(
-                    Subnet.objects.filter(master_subnet_id__in=subnet_ids).values_list(
-                        "pk", flat=True
-                    )
-                )
+                # Nested subnets have strictly longer prefixes, so a valid
+                # tree is never deeper than 128 levels. Anything deeper means
+                # corrupted (cyclic) data: keep the subnet rather than loop.
+                if len(stack) > 128:
+                    return True
+                stack.append((child_ids, None))
             return False
 
         last_id = None
