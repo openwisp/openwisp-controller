@@ -231,6 +231,7 @@ class Migration(migrations.Migration):
                             ("in-progress", "in progress"),
                             ("success", "success"),
                             ("failed", "failed"),
+                            ("unavailable", "unavailable"),
                         ],
                         default="in-progress",
                         max_length=12,
