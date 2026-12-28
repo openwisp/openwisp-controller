@@ -17,20 +17,7 @@ as shown in the GIF below:
 
 Click the **Send Command** button, select the command type and fill in the
 required inputs. The command is sent to the device and its status is shown
-in the **Recent Commands** section of the device detail page:
-
-- *success*: the command ran and returned exit code 0.
-- *failed*: the command ran and returned a non-zero exit code, or took too
-  long and timed out. It is also used when the command was not run because
-  the device was deactivated, or was moved to another organization after
-  the mass command was sent.
-- *unavailable*: OpenWISP could not connect to the device, for example
-  because the connection timed out. The output explains the connection
-  problem.
-
-Commands recorded before the *unavailable* status was introduced keep
-their original status, so an older command may show *failed* even when
-OpenWISP could not connect to the device: check its output for the reason.
+in the **Recent Commands** section of the device detail page.
 
 To send the same command to many devices at once, refer to
 :ref:`mass_commands`.
@@ -133,15 +120,15 @@ device, updated in real time, as shown in the GIF below:
   access credentials, are marked as *skipped* together with the reason.
 - The output column shows only the last line of the output, limited to 100
   characters.
-- When all the commands have finished, the status of the mass command
-  shows how many of them succeeded. Skipped devices are not counted:
+- When all the commands have finished, the mass command shows one of the
+  following statuses. Skipped devices are not counted:
 
   - *success*: all commands succeeded.
   - *completed (mostly succeeded)*: at least half of the commands
-    succeeded, but not all.
-  - *completed (mostly unsuccessful)*: fewer than half of the commands
-    succeeded, but at least one did.
-  - *failed*: no command succeeded, or all devices were skipped.
+    succeeded, but at least one failed.
+  - *completed (mostly unsuccessful)*: most commands failed, but at least
+    one succeeded.
+  - *failed*: all commands failed, or all devices were skipped.
 
 - Past mass commands are listed in *Network Operations* > *Mass commands*.
 - Commands sent by a mass command also appear in the **Recent Commands**
