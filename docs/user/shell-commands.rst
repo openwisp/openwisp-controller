@@ -28,6 +28,10 @@ in the **Recent Commands** section of the device detail page:
   because the connection timed out. The output explains the connection
   problem.
 
+Commands recorded before the *unavailable* status was introduced keep
+their original status, so an older command may show *failed* even when
+OpenWISP could not connect to the device: check its output for the reason.
+
 To send the same command to many devices at once, refer to
 :ref:`mass_commands`.
 
