@@ -125,10 +125,11 @@ device, updated in real time, as shown in the GIF below:
 
   - *success*: all commands succeeded.
   - *completed (mostly succeeded)*: at least half of the commands
-    succeeded, but at least one failed.
-  - *completed (mostly unsuccessful)*: most commands failed, but at least
-    one succeeded.
-  - *failed*: all commands failed, or all devices were skipped.
+    succeeded, but at least one failed or was unavailable.
+  - *completed (mostly unsuccessful)*: most commands failed or were
+    unavailable, but at least one succeeded.
+  - *failed*: all commands failed or were unavailable, or all devices were
+    skipped.
 
 - Past mass commands are listed in *Network Operations* > *Mass commands*.
 - Commands sent by a mass command also appear in the **Recent Commands**
