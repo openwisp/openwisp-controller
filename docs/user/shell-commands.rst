@@ -21,7 +21,9 @@ in the **Recent Commands** section of the device detail page:
 
 - *success*: the command ran and returned exit code 0.
 - *failed*: the command ran and returned a non-zero exit code, or took too
-  long and timed out.
+  long and timed out. It is also used when the command was not run because
+  the device was deactivated, or was moved to another organization after
+  the mass command was sent.
 - *unavailable*: OpenWISP could not connect to the device, for example
   because the connection timed out. The output explains the connection
   problem.

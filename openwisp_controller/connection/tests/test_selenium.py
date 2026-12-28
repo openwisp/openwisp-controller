@@ -1904,15 +1904,15 @@ class TestBatchCommandLiveUpdates(BatchCommandAdminMixin, ChannelsLiveServerTest
             )
 
         with self.subTest("the batch page of the operator is updated live"):
-            command = Command.objects.filter(
+            command, other = Command.objects.filter(
                 batch_command__label="isolated-reboot"
-            ).first()
+            )
             command.status = "success"
             command.output = "operator output"
             command._save_without_resurrecting()
             self._wait_for_update(
-                lambda driver: len(self._command_statuses()) == 2
-                and "success" in self._command_statuses(),
+                lambda driver: sorted(self._command_statuses())
+                == sorted(["success", other.status]),
                 message="the command update was never pushed to the page",
             )
             self.assertEqual(
