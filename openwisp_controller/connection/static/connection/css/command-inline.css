@@ -25,6 +25,10 @@ li.commands:not(.recent) {
   line-height: 1.5em;
   white-space: pre;
 }
+.field-input_data .readonly {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 #command_set-2-group .form-row.field-batch_command:not(:has(a)) {
   display: none;
 }

@@ -10,7 +10,6 @@ from django.test import tag
 from django.urls import reverse
 from selenium.common.exceptions import StaleElementReferenceException
 from selenium.webdriver.common.by import By
-from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import Select, WebDriverWait
 from swapper import load_model
@@ -110,7 +109,8 @@ class TestDeviceAdmin(
             credentials=self._create_credentials(organization=org),
         )
         self._create_command(device_conn=device_conn)
-        command = '<b class="injected">injected-command</b>'
+        command = '<b class="injected">injected-command</b>' + 'x' * 300
+        command += '\n    echo indented'
         self.login()
         self.open(
             reverse(
@@ -125,10 +125,11 @@ class TestDeviceAdmin(
         self.find_element(
             by=By.CSS_SELECTOR, value='button.ow-command-btn[data-command="custom"]'
         ).click()
-        self.find_element(
-            by=By.CSS_SELECTOR,
-            value='#id_command_set-0-input_jsoneditor input[name="root[command]"]',
-        ).send_keys(command, Keys.TAB)
+        self.web_driver.execute_script(
+            "django._jsonEditors['id_command_set-0-input_jsoneditor']"
+            ".setValue({command: arguments[0]});",
+            command,
+        )
         self.wait_for_script(
             "return django._jsonEditors['id_command_set-0-input_jsoneditor']"
             ".getValue().command === arguments[0];",
@@ -148,20 +149,55 @@ class TestDeviceAdmin(
             '//div[contains(.,"injected-command")]',
             timeout=5,
         )
-        inputs = [
-            element.text
-            for element in self.find_elements(
-                by=By.CSS_SELECTOR,
-                value=".dynamic-command_set-2 .field-input .readonly",
-            )
-        ]
-        self.assertIn(command, inputs, "the command input is not displayed as text")
-        self.assertFalse(
-            self.web_driver.find_elements(
-                By.CSS_SELECTOR, "#command_set-2-group .injected"
-            ),
-            "the command input was rendered as HTML",
-        )
+        for reload in (False, True):
+            with self.subTest(reload=reload):
+                if reload:
+                    self.web_driver.refresh()
+                    self.hide_loading_overlay()
+                    self.find_element(
+                        by=By.CSS_SELECTOR, value="#tabs-container li.recent.commands a"
+                    ).click()
+                element = WebDriverWait(self.web_driver, 5).until(
+                    EC.visibility_of_element_located(
+                        (
+                            By.XPATH,
+                            '//div[contains(@class,"field-input_data")]/div/'
+                            'div[contains(.,"injected-command")]',
+                        )
+                    )
+                )
+                self.assertEqual(element.get_attribute("textContent"), command)
+                self.web_driver.execute_script(
+                    "const element = arguments[0], input = arguments[1];"
+                    "const row = element.closest('.dynamic-command_set-2');"
+                    "const id = row.querySelector('input[name$=\"-id\"]').value;"
+                    "element.textContent = 'waiting for update';"
+                    "initCommandWebSockets(django.jQuery, {"
+                    "open() {}, addEventListener(type, listener) {"
+                    "listener({data: JSON.stringify({model: 'Command', data: {"
+                    "id, input: {command: input}, status: 'success',"
+                    "output: '', modified: new Date().toISOString()"
+                    "}})});}});",
+                    element,
+                    command,
+                )
+                self.assertEqual(element.get_attribute("textContent"), command)
+                self.assertIn("monospace", element.value_of_css_property("font-family"))
+                self.assertEqual(element.value_of_css_property("white-space"), "pre-wrap")
+                self.assertTrue(
+                    self.web_driver.execute_script(
+                        "return arguments[0].scrollWidth <= arguments[0].clientWidth;",
+                        element,
+                    ),
+                    "long command input overflows its visible width",
+                )
+                self.assertFalse(
+                    self.web_driver.find_elements(
+                        By.CSS_SELECTOR, "#command_set-2-group .injected"
+                    ),
+                    "the command input was rendered as HTML",
+                )
+
 
 
 class BatchCommandAdminMixin(

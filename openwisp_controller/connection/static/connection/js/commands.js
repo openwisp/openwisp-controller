@@ -494,7 +494,7 @@ function initCommandOverlay($) {
                           response.type,
                         )}</div></div>
                     </div>
-                    <div class="form-row field-input">
+                    <div class="form-row field-input_data">
                         <div><label>Input:</label><div class="readonly">${escapeHtml(input)}</div></div>
                     </div>
                     <div class="form-row field-output_data">
@@ -566,7 +566,7 @@ function initCommandWebSockets($, commandWebSocket) {
     }
 
     commandObjectFieldset.find(".field-status .readonly").text(data.status);
-    commandObjectFieldset.find(".field-input .readonly").text(input);
+    commandObjectFieldset.find(".field-input_data .readonly").text(input);
     commandObjectFieldset.find(".field-output_data .readonly").text(data.output);
 
     // Is it required to update modified timestamp?
