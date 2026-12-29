@@ -133,12 +133,12 @@ Import the CA and the Server Certificate in OpenWISP
 
     You also won't need to copy any file from the server as OpenWISP
     generates the x509 certificates automatically. By default,
-    automatically generated VPN server certificates include
-    ``nsCertType`` (``server``) and ``extendedKeyUsage``
-    (``serverAuth``), while automatically generated VPN client
-    certificates include ``nsCertType`` (``client``) and
-    ``extendedKeyUsage`` (``clientAuth``). These extensions can be
-    customized via :ref:`OPENWISP_CONTROLLER_VPN_SERVER_CERT_EXTENSIONS
+    automatically generated VPN server certificates include ``nsCertType``
+    (``server``) and ``extendedKeyUsage`` (``serverAuth``), while
+    automatically generated VPN client certificates include ``nsCertType``
+    (``client``) and ``extendedKeyUsage`` (``clientAuth``). These
+    extensions can be customized via
+    :ref:`OPENWISP_CONTROLLER_VPN_SERVER_CERT_EXTENSIONS
     <openwisp_controller_vpn_server_cert_extensions>` and
     :ref:`OPENWISP_CONTROLLER_VPN_CLIENT_CERT_EXTENSIONS
     <openwisp_controller_vpn_client_cert_extensions>`.
