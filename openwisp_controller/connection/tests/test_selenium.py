@@ -109,8 +109,8 @@ class TestDeviceAdmin(
             credentials=self._create_credentials(organization=org),
         )
         self._create_command(device_conn=device_conn)
-        command = '<b class="injected">injected-command</b>' + 'x' * 300
-        command += '\n    echo indented'
+        command = '<b class="injected">injected-command</b>' + "x" * 300
+        command += "\n    echo indented"
         self.login()
         self.open(
             reverse(
@@ -149,6 +149,7 @@ class TestDeviceAdmin(
             '//div[contains(.,"injected-command")]',
             timeout=5,
         )
+        initial_positions = {}
         for reload in (False, True):
             with self.subTest(reload=reload):
                 if reload:
@@ -166,7 +167,13 @@ class TestDeviceAdmin(
                         )
                     )
                 )
-                self.assertEqual(element.get_attribute("textContent"), command)
+                text = self.web_driver.execute_script(
+                    "const clone = arguments[0].cloneNode(true);"
+                    "clone.querySelectorAll('br').forEach(br => br.replaceWith('\\n'));"
+                    "return clone.textContent;",
+                    element,
+                )
+                self.assertEqual(text, command)
                 self.web_driver.execute_script(
                     "const element = arguments[0], input = arguments[1];"
                     "const row = element.closest('.dynamic-command_set-2');"
@@ -176,14 +183,39 @@ class TestDeviceAdmin(
                     "open() {}, addEventListener(type, listener) {"
                     "listener({data: JSON.stringify({model: 'Command', data: {"
                     "id, input: {command: input}, status: 'success',"
-                    "output: '', modified: new Date().toISOString()"
+                    "output: 'First line\\n    Second line',"
+                    "modified: new Date().toISOString()"
                     "}})});}});",
                     element,
                     command,
                 )
+                for field in ("input_data", "output_data"):
+                    position = self.web_driver.execute_script(
+                        "const row = arguments[0].closest('.dynamic-command_set-2');"
+                        "const field = row.querySelector('.field-' + arguments[1]);"
+                        "const value = field.querySelector('.readonly')"
+                        ".getBoundingClientRect();"
+                        "const label = field.querySelector('label')"
+                        ".getBoundingClientRect();"
+                        "return [value.left - label.left, value.top - label.top];",
+                        element,
+                        field,
+                    )
+                    if reload:
+                        for actual, expected in zip(position, initial_positions[field]):
+                            self.assertAlmostEqual(
+                                actual,
+                                expected,
+                                delta=1,
+                                msg=f"{field} moved relative to its label after reload",
+                            )
+                    else:
+                        initial_positions[field] = position
                 self.assertEqual(element.get_attribute("textContent"), command)
                 self.assertIn("monospace", element.value_of_css_property("font-family"))
-                self.assertEqual(element.value_of_css_property("white-space"), "pre-wrap")
+                self.assertEqual(
+                    element.value_of_css_property("white-space"), "pre-wrap"
+                )
                 self.assertTrue(
                     self.web_driver.execute_script(
                         "return arguments[0].scrollWidth <= arguments[0].clientWidth;",
@@ -197,7 +229,6 @@ class TestDeviceAdmin(
                     ),
                     "the command input was rendered as HTML",
                 )
-
 
 
 class BatchCommandAdminMixin(

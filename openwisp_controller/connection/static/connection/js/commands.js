@@ -495,10 +495,10 @@ function initCommandOverlay($) {
                         )}</div></div>
                     </div>
                     <div class="form-row field-input_data">
-                        <div><label>Input:</label><div class="readonly">${escapeHtml(input)}</div></div>
+                        <div class="flex-container"><label>Input:</label><div class="readonly">${escapeHtml(input)}</div></div>
                     </div>
                     <div class="form-row field-output_data">
-                        <div>
+                        <div class="flex-container">
                             <label>Output:</label>
                             <div class="readonly">${
                               response.status === "in-progress"
