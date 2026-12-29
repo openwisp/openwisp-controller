@@ -188,12 +188,8 @@ class TestVpn(BaseTestVpn, TestCase):
                 }
             ]
             with (
-                mock.patch.object(
-                    app_settings, "VPN_SERVER_CERT_EXTENSIONS", dual_eku
-                ),
-                mock.patch.object(
-                    app_settings, "VPN_CLIENT_CERT_EXTENSIONS", dual_eku
-                ),
+                mock.patch.object(app_settings, "VPN_SERVER_CERT_EXTENSIONS", dual_eku),
+                mock.patch.object(app_settings, "VPN_CLIENT_CERT_EXTENSIONS", dual_eku),
             ):
                 org = self._get_org()
                 vpn = self._create_vpn(name="vpn-dual-eku")
