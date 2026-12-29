@@ -64,6 +64,10 @@ the **Configuration Management Settings**.
     :target: https://raw.githubusercontent.com/openwisp/openwisp-controller/docs/docs/organization-variables.png
     :alt: organization variables
 
+Organization variables can also be used in the configuration of the VPN
+servers of the same organization. Shared VPN servers, which do not belong
+to any organization, can only use global variables.
+
 5. Global Variables
 ~~~~~~~~~~~~~~~~~~~
 
