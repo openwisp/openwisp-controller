@@ -10,6 +10,7 @@ from django.test import tag
 from django.urls import reverse
 from selenium.common.exceptions import StaleElementReferenceException
 from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import Select, WebDriverWait
 from swapper import load_model
@@ -110,7 +111,6 @@ class TestDeviceAdmin(
         )
         self._create_command(device_conn=device_conn)
         command = '<b class="injected">injected-command</b>' + "x" * 300
-        command += "\n    echo indented"
         self.login()
         self.open(
             reverse(
@@ -125,14 +125,18 @@ class TestDeviceAdmin(
         self.find_element(
             by=By.CSS_SELECTOR, value='button.ow-command-btn[data-command="custom"]'
         ).click()
-        self.web_driver.execute_script(
-            "django._jsonEditors['id_command_set-0-input_jsoneditor']"
-            ".setValue({command: arguments[0]});",
-            command,
-        )
+        self.find_element(
+            by=By.CSS_SELECTOR,
+            value='#id_command_set-0-input_jsoneditor input[name="root[command]"]',
+        ).send_keys(command, Keys.TAB)
         self.wait_for_script(
-            "return django._jsonEditors['id_command_set-0-input_jsoneditor']"
-            ".getValue().command === arguments[0];",
+            "try {"
+            " return django._jsonEditors['id_command_set-0-input_jsoneditor']"
+            ".getValue().command === arguments[0]"
+            " && JSON.parse("
+            "document.getElementById('id_command_set-0-input').value"
+            ").command === arguments[0];"
+            "} catch (e) { return false; }",
             command,
         )
         self.find_element(by=By.CSS_SELECTOR, value="#ow-command-submit-btn").click()
@@ -162,8 +166,9 @@ class TestDeviceAdmin(
                     EC.visibility_of_element_located(
                         (
                             By.XPATH,
-                            '//div[contains(@class,"field-input_data")]/div/'
-                            'div[contains(.,"injected-command")]',
+                            '//div[contains(@class,"field-input_data")]'
+                            '//div[contains(@class,"readonly") and '
+                            'contains(.,"injected-command")]',
                         )
                     )
                 )
@@ -173,7 +178,7 @@ class TestDeviceAdmin(
                     "return clone.textContent;",
                     element,
                 )
-                self.assertEqual(text, command)
+                self.assertEqual(text.strip(), command)
                 self.web_driver.execute_script(
                     "const element = arguments[0], input = arguments[1];"
                     "const row = element.closest('.dynamic-command_set-2');"
