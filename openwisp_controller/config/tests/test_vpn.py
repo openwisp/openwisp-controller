@@ -5,6 +5,8 @@ from unittest import mock
 
 import requests
 from celery.exceptions import Retry, SoftTimeLimitExceeded
+from cryptography.x509 import ExtendedKeyUsage
+from cryptography.x509.oid import ExtendedKeyUsageOID
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -119,6 +121,8 @@ class TestVpn(BaseTestVpn, TestCase):
             {"name": "extendedKeyUsage", "value": "serverAuth", "critical": False},
         ]
         self.assertEqual(vpn.cert.extensions, server_extensions)
+        eku = vpn.cert.x509.extensions.get_extension_for_class(ExtendedKeyUsage)
+        self.assertEqual(list(eku.value), [ExtendedKeyUsageOID.SERVER_AUTH])
 
     def test_automatic_client_cert_creation(self):
         org = self._get_org()
@@ -132,6 +136,8 @@ class TestVpn(BaseTestVpn, TestCase):
             {"name": "extendedKeyUsage", "value": "clientAuth", "critical": False},
         ]
         self.assertEqual(vpnclient.cert.extensions, client_extensions)
+        eku = vpnclient.cert.x509.extensions.get_extension_for_class(ExtendedKeyUsage)
+        self.assertEqual(list(eku.value), [ExtendedKeyUsageOID.CLIENT_AUTH])
 
     def test_custom_vpn_cert_extensions_settings(self):
         custom_server_ext = [
