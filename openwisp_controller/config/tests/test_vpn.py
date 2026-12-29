@@ -123,6 +123,7 @@ class TestVpn(BaseTestVpn, TestCase):
         self.assertEqual(vpn.cert.extensions, server_extensions)
         eku = vpn.cert.x509.extensions.get_extension_for_class(ExtendedKeyUsage)
         self.assertEqual(list(eku.value), [ExtendedKeyUsageOID.SERVER_AUTH])
+        self.assertFalse(eku.critical)
 
     def test_automatic_client_cert_creation(self):
         org = self._get_org()
@@ -138,6 +139,7 @@ class TestVpn(BaseTestVpn, TestCase):
         self.assertEqual(vpnclient.cert.extensions, client_extensions)
         eku = vpnclient.cert.x509.extensions.get_extension_for_class(ExtendedKeyUsage)
         self.assertEqual(list(eku.value), [ExtendedKeyUsageOID.CLIENT_AUTH])
+        self.assertFalse(eku.critical)
 
     def test_custom_vpn_cert_extensions_settings(self):
         custom_server_ext = [
