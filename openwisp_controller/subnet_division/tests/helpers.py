@@ -1,6 +1,7 @@
 from django.db import connections
 from django.db.utils import DEFAULT_DB_ALIAS
 from django.test.testcases import _AssertNumQueriesContext
+from django.urls import reverse
 from netaddr import IPNetwork
 from openwisp_ipam.tests import CreateModelsMixin as SubnetIpamMixin
 from swapper import load_model
@@ -110,6 +111,13 @@ class SubnetDivisionTestMixin(CreateConfigTemplateMixin, SubnetIpamMixin):
 
 
 class SubnetDivisionAdminTestMixin(SubnetDivisionTestMixin):
+    def _affected_devices_url(self, rule):
+        Device = load_model("config", "Device")
+        return (
+            reverse(f"admin:{Device._meta.app_label}_device_changelist")
+            + f"?subnet_division_rule={rule.pk}"
+        )
+
     def setUp(self):
         org = self._get_org()
         self.master_subnet = self._get_master_subnet()

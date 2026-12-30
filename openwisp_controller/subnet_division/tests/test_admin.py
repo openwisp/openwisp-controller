@@ -193,6 +193,83 @@ class TestSubnetAdmin(
         self.assertContains(response, device_subnet.name)
         self.assertNotContains(response, vpn_subnet.name)
 
+    def _change_form_data(self, response):
+        """Returns the data the change form would submit unchanged."""
+        forms = [response.context["adminform"].form]
+        data = {}
+        for inline in response.context["inline_admin_formsets"]:
+            formset = inline.formset
+            forms.append(formset.management_form)
+            forms.extend(formset.initial_forms)
+        for form in forms:
+            for name in form.fields:
+                value = form[name].value()
+                if value is None or value is False:
+                    continue
+                data[form.add_prefix(name)] = str(getattr(value, "pk", value))
+        return data
+
+    def test_subnet_delete_lists_rule_in_use(self):
+        delete_url = reverse(
+            f"admin:{self.ipam_label}_subnet_delete", args=[self.master_subnet.pk]
+        )
+        response = self.client.get(delete_url)
+        self.assertContains(response, self._affected_devices_url(self.rule))
+        response = self.client.post(delete_url, {"post": "yes"})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(Subnet.objects.filter(pk=self.master_subnet.pk).exists())
+
+    def test_subnet_delete_selected_lists_rule_in_use(self):
+        changelist_url = reverse(f"admin:{self.ipam_label}_subnet_changelist")
+        data = {
+            "action": "delete_selected",
+            "_selected_action": [str(self.master_subnet.pk)],
+        }
+        response = self.client.post(changelist_url, data)
+        self.assertContains(response, self._affected_devices_url(self.rule))
+        response = self.client.post(changelist_url, {**data, "post": "yes"})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(Subnet.objects.filter(pk=self.master_subnet.pk).exists())
+
+    def test_parent_subnet_delete_lists_rule_of_child_subnet(self):
+        parent = Subnet.objects.create(
+            name="parent",
+            subnet="10.0.0.0/8",
+            organization=self.master_subnet.organization,
+        )
+        Subnet.objects.filter(pk=self.master_subnet.pk).update(master_subnet=parent)
+        response = self.client.get(
+            reverse(f"admin:{self.ipam_label}_subnet_delete", args=[parent.pk])
+        )
+        self.assertContains(response, self._affected_devices_url(self.rule))
+
+    def test_subnet_delete_without_rule_in_use(self):
+        self.config.delete()
+        delete_url = reverse(
+            f"admin:{self.ipam_label}_subnet_delete", args=[self.master_subnet.pk]
+        )
+        response = self.client.get(delete_url)
+        self.assertNotContains(response, self._affected_devices_url(self.rule))
+        self.client.post(delete_url, {"post": "yes"})
+        self.assertFalse(Subnet.objects.filter(pk=self.master_subnet.pk).exists())
+
+    def test_inline_delete_of_rule_in_use(self):
+        change_url = reverse(
+            f"admin:{self.ipam_label}_subnet_change", args=[self.master_subnet.pk]
+        )
+        data = self._change_form_data(self.client.get(change_url))
+        delete_field = next(
+            key
+            for key, value in data.items()
+            if key.endswith("-id") and str(value) == str(self.rule.pk)
+        ).replace("-id", "-DELETE")
+        data[delete_field] = "on"
+        response = self.client.post(change_url, data)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "used by device configurations")
+        self.assertContains(response, self._affected_devices_url(self.rule))
+        self.assertTrue(type(self.rule).objects.filter(pk=self.rule.pk).exists())
+
 
 class TestIPAdmin(SubnetDivisionAdminTestMixin, TestMultitenantAdminMixin, TestCase):
     ipam_label = "openwisp_ipam"
@@ -272,6 +349,30 @@ class TestDeviceAdmin(
         )
         self.assertEqual(subnet_response.status_code, 200)
         self.assertContains(subnet_response, self.config.device.name, 1)
+
+    def test_device_subnet_division_rule_filter(self):
+        # a device indexed under another rule must not match
+        other_config = self._create_config(
+            device=self._create_device(name="device-2", mac_address="00:11:22:33:44:56")
+        )
+        other_master_subnet = self._get_master_subnet(subnet="10.1.0.0/16")
+        other_rule = self._get_vpn_subdivision_rule(
+            label="LAN",
+            master_subnet=other_master_subnet,
+            number_of_ips=1,
+            number_of_subnets=1,
+        )
+        self._mock_subnet_division_rule(other_config, other_master_subnet, other_rule)
+        url = reverse(f"admin:{self.config_label}_device_changelist")
+        response = self.client.get(self._affected_devices_url(self.rule))
+        self.assertContains(response, self.config.device.name)
+        self.assertNotContains(response, other_config.device.name)
+        response = self.client.get(self._affected_devices_url(other_rule))
+        self.assertContains(response, other_config.device.name)
+        self.assertNotContains(response, self.config.device.name)
+        with self.subTest("invalid rule id"):
+            response = self.client.get(f"{url}?subnet_division_rule=invalid")
+            self.assertEqual(response.status_code, 302)
 
 
 class TestTransactionDeviceAdmin(
