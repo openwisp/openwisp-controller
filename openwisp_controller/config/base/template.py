@@ -264,11 +264,16 @@ class AbstractTemplate(ShareableOrgMixinUniqueName, BaseConfig):
         devices as this one: one per organization for shared templates.
         May be overridden to implement different rules.
         """
-        # the related objects of the VPN are used in get_context()
+        # the related objects are needed to get the variables
         queryset = (
             self.__class__.objects.filter(default=True, backend=self.backend)
             .exclude(pk=self.pk)
-            .select_related("vpn__ca", "vpn__ip", "vpn__subnet")
+            .select_related(
+                "vpn__ca",
+                "vpn__ip",
+                "vpn__subnet",
+                "organization__config_settings",
+            )
         )
         if self.organization_id:
             yield get_default_templates_queryset(
@@ -314,9 +319,17 @@ class AbstractTemplate(ShareableOrgMixinUniqueName, BaseConfig):
                 if device_context and device_context not in device_contexts:
                     device_contexts.append(device_context)
                 context.update(template_context)
+            organization = next(
+                (t.organization for t in templates if t.organization_id), None
+            )
+            organization_context = {}
+            if hasattr(organization, "config_settings"):
+                organization_context = organization.config_settings.get_context()
             try:
                 Config._validate_unique_vpns(t for t in templates if t.type == "vpn")
-                self._validate_merged_templates(templates, context, device_contexts)
+                self._validate_merged_templates(
+                    templates, context, device_contexts, organization_context
+                )
             except (ValidationError, NetjsonconfigValidationError) as e:
                 names = ", ".join(t.name for t in templates if t is not self)
                 message = e.messages[0] if isinstance(e, ValidationError) else e.message
@@ -329,18 +342,25 @@ class AbstractTemplate(ShareableOrgMixinUniqueName, BaseConfig):
                 ).format(templates=names, error=message)
                 raise ValidationError({NON_FIELD_ERRORS: [message]})
 
-    def _validate_merged_templates(self, templates, context, device_contexts):
+    def _validate_merged_templates(
+        self, templates, context, device_contexts, organization_context
+    ):
         """
         The real values of the variables supplied by the device are not
         known here, hence the templates are rejected only if the result
         is invalid with each one of the default values available.
+        Organization variables have precedence, as on devices.
         """
+        device_defaults = {}
+        for device_context in device_contexts:
+            device_defaults.update(device_context)
+        candidates = [{**device_defaults, **item} for item in device_contexts]
         error = None
-        for device_context in [*device_contexts, {}]:
+        for device_context in [*candidates, {}]:
             backend = self.backend_class(
                 config={},
                 templates=[template.config for template in templates],
-                context={**context, **device_context},
+                context={**context, **device_context, **organization_context},
             )
             # same as on devices, eg: VPN servers sharing the same CA
             self._remove_duplicated_files(backend)

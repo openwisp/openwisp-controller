@@ -21,6 +21,7 @@ from .utils import CreateConfigTemplateMixin, TestVpnX509Mixin
 
 Config = load_model("config", "Config")
 Device = load_model("config", "Device")
+OrganizationConfigSettings = load_model("config", "OrganizationConfigSettings")
 Template = load_model("config", "Template")
 Vpn = load_model("config", "Vpn")
 Ca = load_model("django_x509", "Ca")
@@ -222,6 +223,24 @@ class TestTemplate(CreateConfigTemplateMixin, TestVpnX509Mixin, TestCase):
             template.config = {"general": {"description": "{{ name }}"}}
             template.full_clean()
 
+        with self.subTest("templates using different device variables"):
+            Template.objects.all().delete()
+            _create("default-1", "lan", "{{ name }}")
+            self._create_template(
+                name="default-2",
+                default=True,
+                default_values={"mac_address": "00:11:22:33:44:55"},
+                config={
+                    "interfaces": [
+                        {
+                            "name": "wan",
+                            "type": "ethernet",
+                            "mac": "{{ mac_address }}",
+                        }
+                    ]
+                },
+            )
+
         with self.subTest("hardware_id is supplied by the device only if enabled"):
             Template.objects.all().delete()
             options = dict(default=True, config={"general": {"timezone": "UTC"}})
@@ -381,6 +400,38 @@ class TestTemplate(CreateConfigTemplateMixin, TestVpnX509Mixin, TestCase):
         self.assertIn("(default-1)", message)
         self.assertIn("Invalid configuration triggered by", message)
 
+    def test_default_templates_conflict_organization_variables(self):
+        # organization variables override the default values on devices
+        org = self._get_org()
+        org_settings = OrganizationConfigSettings.objects.create(
+            organization=org, context={"ifname": "lan"}
+        )
+        self._create_template(
+            name="default-1",
+            organization=org,
+            default=True,
+            default_values={"ifname": "lan"},
+            config={"interfaces": [{"name": "{{ ifname }}", "type": "ethernet"}]},
+        )
+        options = dict(
+            default=True,
+            default_values={"ifname": "longer-than-15-characters"},
+            config={"general": {"description": "{{ ifname }}"}},
+        )
+        for organization in (org, None):
+            with self.subTest("valid", organization=organization):
+                self._create_template(
+                    name="default-2", organization=organization, **options
+                ).delete()
+        org_settings.context = {}
+        org_settings.save()
+        for organization in (org, None):
+            with self.subTest("invalid", organization=organization):
+                with self.assertRaises(ValidationError):
+                    self._create_template(
+                        name="default-2", organization=organization, **options
+                    )
+
     def test_default_templates_conflict_missing_name(self):
         self._create_template(name="default-1", default=True)
         template = Template(
@@ -398,6 +449,7 @@ class TestTemplate(CreateConfigTemplateMixin, TestVpnX509Mixin, TestCase):
         shared = self._create_template(name="shared", organization=None, default=True)
         for index in range(3):
             org = self._create_org(name=f"org-{index}", slug=f"org-{index}")
+            OrganizationConfigSettings.objects.create(organization=org)
             self._create_template(name="default", organization=org, default=True)
             self._create_template(
                 name="vpn-client",
