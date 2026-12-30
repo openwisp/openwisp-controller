@@ -105,10 +105,6 @@ class AbstractConfig(CacheInvalidationMixin, ChecksumCacheMixin, BaseConfig):
     _CHECKSUM_CACHE_TIMEOUT = ChecksumCacheMixin._CHECKSUM_CACHE_TIMEOUT
     _CONFIG_MODIFIED_TIMEOUT = 3
     _config_context_functions = list()
-    # variables always supplied by the device, see get_context()
-    _device_variables = ["name", "mac_address", "id", "key"] + (
-        ["hardware_id"] if app_settings.HARDWARE_ID_ENABLED else []
-    )
     _old_backend = None
 
     class Meta:
@@ -1037,6 +1033,16 @@ class AbstractConfig(CacheInvalidationMixin, ChecksumCacheMixin, BaseConfig):
                 )
                 context[vpn_context_keys["secret"]] = vpnclient.secret
         return context
+
+    @staticmethod
+    def _get_device_variables():
+        """
+        Names of the variables always supplied by the device in get_context()
+        """
+        variables = ["name", "mac_address", "id", "key"]
+        if app_settings.HARDWARE_ID_ENABLED:
+            variables.append("hardware_id")
+        return variables
 
     def get_context(self, system=False):
         """

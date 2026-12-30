@@ -262,6 +262,39 @@ class TestAdmin(
         super().tearDownClass()
         devnull.close()
 
+    def test_default_template_conflict_no_org_disclosure(self):
+        """
+        Leaving the organization empty must not reveal the default
+        templates of other organizations to users who can't access them.
+        """
+        self._create_template(
+            name="secret-template",
+            organization=self._create_org(name="org2", slug="org2"),
+            default=True,
+            config={"custom_section": {"a": 1}},
+        )
+        path = reverse(f"admin:{self.app_label}_template_add")
+        data = {
+            "name": "probe",
+            "organization": "",
+            "type": "generic",
+            "backend": "netjsonconfig.OpenWrt",
+            "default": "on",
+            "default_values": "{}",
+            "config": json.dumps({"custom_section": ["b"]}),
+        }
+
+        with self.subTest("superuser"):
+            response = self.client.post(path, data)
+            self.assertContains(response, "secret-template")
+
+        with self.subTest("administrator of another organization"):
+            administrator = self._create_administrator(organizations=[self._get_org()])
+            self.client.force_login(administrator)
+            response = self.client.post(path, data)
+            self.assertContains(response, "This field is required.")
+            self.assertNotContains(response, "secret-template")
+
     def test_device_and_template_different_organization(self):
         org1 = self._get_org()
         template = self._create_template(organization=org1)

@@ -214,6 +214,36 @@ class TestTemplate(CreateConfigTemplateMixin, TestVpnX509Mixin, TestCase):
         with self.subTest("variable padded with tabs"):
             _create("default-1", "lan", "{{\tname\t}}")
             _create("default-2", "longer-than-15-characters")
+            Template.objects.all().delete()
+
+        with self.subTest("variable used by both with different defaults"):
+            _create("default-1", "lan", "{{ name }}")
+            template = _create("default-2", "longer-than-15-characters")
+            template.config = {"general": {"description": "{{ name }}"}}
+            template.full_clean()
+
+        with self.subTest("hardware_id is supplied by the device only if enabled"):
+            Template.objects.all().delete()
+            options = dict(default=True, config={"general": {"timezone": "UTC"}})
+            self._create_template(
+                name="default-1",
+                default=True,
+                default_values={"hardware_id": "lan"},
+                config={
+                    "interfaces": [{"name": "{{ hardware_id }}", "type": "ethernet"}]
+                },
+            )
+            template = Template(
+                name="default-2",
+                backend="netjsonconfig.OpenWrt",
+                default_values={"hardware_id": "longer-than-15-characters"},
+                **options,
+            )
+            with mock.patch.object(app_settings, "HARDWARE_ID_ENABLED", False):
+                with self.assertRaises(ValidationError):
+                    template.full_clean()
+            with mock.patch.object(app_settings, "HARDWARE_ID_ENABLED", True):
+                template.full_clean()
 
     def test_default_templates_conflict_vpn(self):
         # VPN client templates use variables provided by the VPN server
