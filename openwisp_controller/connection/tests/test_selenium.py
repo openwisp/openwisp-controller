@@ -110,7 +110,7 @@ class TestDeviceAdmin(
             credentials=self._create_credentials(organization=org),
         )
         self._create_command(device_conn=device_conn)
-        command = '<b class="injected">injected-command</b>' + "x" * 300
+        command = '<b class="injected">injected-command</b>' + "x" * 615
         self.login()
         self.open(
             reverse(
@@ -137,6 +137,14 @@ class TestDeviceAdmin(
             "document.getElementById('id_command_set-0-input').value"
             ").command === arguments[0];"
             "} catch (e) { return false; }",
+            command,
+        )
+        # The single-line editor cannot retain newlines; submit a multiline payload
+        # to exercise rendering independently of the editor widget.
+        command += "\n    echo indented"
+        self.web_driver.execute_script(
+            "document.getElementById('id_command_set-0-input').value = "
+            "JSON.stringify({command: arguments[0]});",
             command,
         )
         self.find_element(by=By.CSS_SELECTOR, value="#ow-command-submit-btn").click()
@@ -170,7 +178,8 @@ class TestDeviceAdmin(
                             '//div[contains(@class,"readonly") and '
                             'contains(.,"injected-command")]',
                         )
-                    )
+                    ),
+                    message=f"Recent Commands input not visible (reload={reload})",
                 )
                 text = self.web_driver.execute_script(
                     "const clone = arguments[0].cloneNode(true);"
@@ -188,16 +197,30 @@ class TestDeviceAdmin(
                     "open() {}, addEventListener(type, listener) {"
                     "listener({data: JSON.stringify({model: 'Command', data: {"
                     "id, input: {command: input}, status: 'success',"
-                    "output: 'First line\\n    Second line',"
+                    "output: 'First line\\n    ' + 'x'.repeat(615),"
                     "modified: new Date().toISOString()"
                     "}})});}});",
                     element,
                     command,
                 )
-                for field in ("input_data", "output_data"):
+                status = element.find_element(
+                    By.XPATH,
+                    "ancestor::fieldset//span[contains(@class, 'command-status')]",
+                )
+                self.assertEqual(status.text, "success")
+                self.assertIn("success", status.get_attribute("class").split())
+                for field in (
+                    "status",
+                    "input_data",
+                    "output_data",
+                    "type",
+                    "created",
+                    "modified",
+                ):
                     position = self.web_driver.execute_script(
                         "const row = arguments[0].closest('.dynamic-command_set-2');"
-                        "const field = row.querySelector('.field-' + arguments[1]);"
+                        "const field = row.querySelector('.field-' + arguments[1] + "
+                        "', .field-' + arguments[1] + '_display');"
                         "const value = field.querySelector('.readonly')"
                         ".getBoundingClientRect();"
                         "const label = field.querySelector('label')"
@@ -206,7 +229,7 @@ class TestDeviceAdmin(
                         element,
                         field,
                     )
-                    if reload:
+                    if reload and field in initial_positions:
                         for actual, expected in zip(position, initial_positions[field]):
                             self.assertAlmostEqual(
                                 actual,
@@ -217,17 +240,40 @@ class TestDeviceAdmin(
                     else:
                         initial_positions[field] = position
                 self.assertEqual(element.get_attribute("textContent"), command)
-                self.assertIn("monospace", element.value_of_css_property("font-family"))
-                self.assertEqual(
-                    element.value_of_css_property("white-space"), "pre-wrap"
-                )
-                self.assertTrue(
-                    self.web_driver.execute_script(
-                        "return arguments[0].scrollWidth <= arguments[0].clientWidth;",
-                        element,
-                    ),
-                    "long command input overflows its visible width",
-                )
+                for field in ("input_data", "output_data"):
+                    value = element.find_element(
+                        By.XPATH,
+                        f"ancestor::fieldset//div[contains(@class, 'field-{field}')]"
+                        "//div[@class='readonly']",
+                    )
+                    self.assertIn(
+                        "monospace", value.value_of_css_property("font-family")
+                    )
+                    self.assertEqual(
+                        value.value_of_css_property("white-space"), "pre-wrap"
+                    )
+                    self.assertTrue(
+                        self.web_driver.execute_script(
+                            "const input = arguments[0].getBoundingClientRect();"
+                            "const fieldset = arguments[0].closest('fieldset')"
+                            ".getBoundingClientRect();"
+                            "return input.right <= fieldset.right + 1;",
+                            value,
+                        ),
+                        f"{field} extends beyond its fieldset",
+                    )
+                    self.assertTrue(
+                        self.web_driver.execute_script(
+                            "const parent = arguments[0].parentElement;"
+                            "if (getComputedStyle(parent).flexDirection !== 'row') "
+                            "return true;"
+                            "return arguments[0].getBoundingClientRect().top < "
+                            "parent.querySelector('label')"
+                            ".getBoundingClientRect().bottom;",
+                            value,
+                        ),
+                        f"{field} wrapped below its label in a horizontal layout",
+                    )
                 self.assertFalse(
                     self.web_driver.find_elements(
                         By.CSS_SELECTOR, "#command_set-2-group .injected"

@@ -99,6 +99,29 @@ class TestSsh(CreateConnectionsMixin, TestCase):
         mocked_info.assert_has_calls([mock.call(log_message)])
         self.assertEqual(str(ctx.exception), log_message)
 
+    @mock.patch.object(ssh_logger, "info")
+    def test_command_output_whitespace(self, mocked_info):
+        connector = self._create_device_connection().connector_instance
+        for output, error, expected in (
+            (b"", b"error\n", "error\n"),
+            (b"output", b"error\n", "output\nerror\n"),
+            (b"output\n", b"error\n", "output\nerror\n"),
+            (b"", b"\nerror\n", "\nerror\n"),
+        ):
+            with self.subTest(output=output, error=error):
+                stdout = mock.Mock()
+                stdout.read.return_value = output
+                stdout.channel.exit_status = 0
+                stderr = mock.Mock()
+                stderr.read.return_value = error
+                with mock.patch.object(
+                    connector.shell,
+                    "exec_command",
+                    return_value=(None, stdout, stderr),
+                ):
+                    self.assertEqual(connector.exec_command("test"), (expected, 0))
+                mocked_info.assert_any_call("Executing command: test")
+
     @mock.patch("scp.SCPClient.putfo")
     def test_connection_upload(self, putfo_mocked):
         ckey = self._create_credentials_with_key(port=self.ssh_server.port)
