@@ -264,6 +264,14 @@ class TestDeviceAdmin(
                     )
                     self.assertTrue(
                         self.web_driver.execute_script(
+                            "return arguments[0].scrollWidth "
+                            "<= arguments[0].clientWidth;",
+                            value,
+                        ),
+                        f"{field} overflows its visible width",
+                    )
+                    self.assertTrue(
+                        self.web_driver.execute_script(
                             "const parent = arguments[0].parentElement;"
                             "if (getComputedStyle(parent).flexDirection !== 'row') "
                             "return true;"
