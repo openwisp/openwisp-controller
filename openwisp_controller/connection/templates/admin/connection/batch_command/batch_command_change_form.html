@@ -13,6 +13,8 @@
     const owControllerApiHost = window.location;
 {% endif %}
     const batchCommandId = '{{ original.pk }}';
+    const owServerTimezone = '{{ server_timezone|escapejs }}';
+    window.djangoLocale = '{{ django_locale|default:"en-us" }}';
 </script>
 {{ status_labels|json_script:"batch-status-labels" }}
 {% endblock %}
@@ -20,7 +22,7 @@
 {% block content %}
 {{ block.super }}
 
-<h1 class="commands-title">{% trans "Commands" %}</h1>
+<h1 id="commands" class="commands-title" tabindex="-1">{% trans "Commands" %}</h1>
 
 {% if filter_specs %}
 <div id="ow-changelist-filter">
@@ -72,7 +74,7 @@
     <div class="filters-control">
       {% if has_active_filters %}
       <h3 id="changelist-filter-clear" class="filter-clear-heading">
-        <a href="?{% if request.GET.q %}q={{ request.GET.q|urlencode }}{% endif %}" class="filter-clear-link">&#10006; {% trans "Clear all filters" %}</a>
+        <a href="{{ request.path }}{% if request.GET.q %}?q={{ request.GET.q|urlencode }}{% endif %}#commands" class="filter-clear-link">&#10006; {% trans "Clear all filters" %}</a>
       </h3>
       {% endif %}
       {% if filter_specs|length > 4 %}
@@ -84,7 +86,7 @@
 {% endif %}
 
 <div class="search-section">
-  <form method="get" class="search-form">
+  <form method="get" action="#commands" class="search-form">
     <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
       <circle cx="11" cy="11" r="8"></circle>
       <path d="m21 21-4.35-4.35"></path>
@@ -105,6 +107,7 @@
   <div id="batch-command-live-status" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
   <table id="result_list" class="results-table"
     data-device-url="{% url device_opts|admin_urlname:'change' '00000000-0000-0000-0000-000000000000' %}"
+    data-command-api-url="{% url 'connection_api:device_command_list' '00000000-0000-0000-0000-000000000000' %}"
     data-active-status="{{ request.GET.status|default:'' }}"
     data-per-page="{{ paginator.per_page }}"
     data-current-page="{{ page_obj.number }}">
@@ -113,22 +116,21 @@
         <th>{% trans "Device" %}</th>
         <th>{% trans "Status" %}</th>
         <th>{% trans "Output" %}</th>
-        <th>{% trans "Modified" %}</th>
+        <th>{% trans "Details" %}</th>
       </tr>
     </thead>
     <tbody>
       {% for command in commands %}
       <tr id="batch-command-row-{{ command.device }}"
           data-device-pk="{{ command.device }}"
+          {% if command.id %}data-command-pk="{{ command.id }}"{% endif %}
           class="{% cycle 'row1' 'row2' %}">
         <td>
           {% if command.is_skipped %}
           <span class="device-name-disabled">{{ command.device_name }}</span>
           {% else %}
           <a href="{% url device_opts|admin_urlname:'change' command.device %}#command_set-2-group"
-            class="device-link" aria-label="{% trans 'View recent commands' %} {{ command.device_name }}">
-            {{ command.device_name }}
-          </a>
+            class="device-link view-command-output">{{ command.device_name }}</a>
           {% endif %}
         </td>
         <td>
@@ -137,7 +139,12 @@
         <td class="command-output">
           <pre>{{ command.output|default:"-" }}</pre>
         </td>
-        <td>{{ command.modified_display|default:"-" }}</td>
+        <td>
+          {% if command.is_skipped %}-{% else %}
+          <a href="{% url device_opts|admin_urlname:'change' command.device %}#command_set-2-group"
+            class="view-command-output">{% trans "View Full Output" %}</a>
+          {% endif %}
+        </td>
       </tr>
       {% empty %}
       <tr>
@@ -160,7 +167,7 @@
   <div class="pagination">
     <span class="step-links">
       {% if page_obj.has_previous %}
-      <a href="{% querystring page=page_obj.previous_page_number %}">
+      <a href="{% querystring page=page_obj.previous_page_number %}#commands">
         {% trans 'Previous' %}
       </a>
       {% endif %}
@@ -168,13 +175,64 @@
         {% blocktrans with current=page_obj.number total=page_obj.paginator.num_pages %}Page {{ current }} of {{ total }}{% endblocktrans %}
       </span>
       {% if page_obj.has_next %}
-      <a href="{% querystring page=page_obj.next_page_number %}">
+      <a href="{% querystring page=page_obj.next_page_number %}#commands">
         {% trans 'Next' %}
       </a>
       {% endif %}
     </span>
   </div>
   {% endif %}
+</div>
+
+<div id="command-overlay" class="ow-overlay ow-overlay-notification ow-overlay-inner ow-hide">
+  <div class="ow-dialog-notification command-overlay-dialog" role="dialog" aria-modal="true" aria-label="{% trans 'Command details' %}">
+    <button type="button" class="ow-dialog-close ow-dialog-close-x" aria-label="{% trans 'Close' %}">&times;</button>
+    <div class="loader command-overlay-loader command-overlay-spinner"></div>
+    <fieldset class="module aligned">
+      <div class="form-row">
+        <div class="flex-container">
+          <label>{% trans "Device" %}:</label>
+          <div class="readonly"><a href="#" class="device-link command-overlay-device"></a></div>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="flex-container">
+          <label>{% trans "Status" %}:</label>
+          <div class="readonly"><span class="command-status" data-field="status"></span></div>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="flex-container">
+          <label>{% trans "Input" %}:</label>
+          <div class="readonly"><span data-field="input"></span></div>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="flex-container">
+          <label>{% trans "Output" %}:</label>
+          <div class="readonly command-output"><pre class="command-overlay-output" data-field="output"></pre></div>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="flex-container">
+          <label>{% trans "Type" %}:</label>
+          <div class="readonly"><span data-field="type"></span></div>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="flex-container">
+          <label>{% trans "Created" %}:</label>
+          <div class="readonly"><span data-field="created"></span></div>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="flex-container">
+          <label>{% trans "Modified" %}:</label>
+          <div class="readonly"><span data-field="modified"></span></div>
+        </div>
+      </div>
+    </fieldset>
+  </div>
 </div>
 {% endblock %}
 
