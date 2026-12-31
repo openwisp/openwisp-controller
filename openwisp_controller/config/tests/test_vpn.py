@@ -437,6 +437,47 @@ class TestVpn(BaseTestVpn, TestCase):
             )
             self.assertIn("dev tap9", vpn.backend_instance.render())
 
+    @mock.patch.object(Vpn, "handle_related_change", autospec=True)
+    def test_organization_variables_create_and_delete_invalidate_vpn_cache(
+        self, mocked_handler
+    ):
+        org = self._get_org()
+        vpn = self._create_vpn(organization=org)
+        org2 = self._create_org(name="org2", slug="org2")
+        self._create_vpn(organization=org2, name="vpn2")
+
+        with self.subTest("settings without variables do not invalidate"):
+            with self.captureOnCommitCallbacks(execute=True):
+                org2_settings = OrganizationConfigSettings.objects.create(
+                    organization=org2
+                )
+                org2_settings.delete()
+            mocked_handler.assert_not_called()
+
+        with self.subTest("settings created with variables invalidate"):
+            with self.captureOnCommitCallbacks(execute=True):
+                org_settings = OrganizationConfigSettings.objects.create(
+                    organization=org, context={"vpn_dev": "tap7"}
+                )
+            mocked_handler.assert_called_once_with(vpn)
+
+        with self.subTest("settings deleted with variables invalidate"):
+            mocked_handler.reset_mock()
+            with self.captureOnCommitCallbacks(execute=True):
+                org_settings.delete()
+            mocked_handler.assert_called_once_with(vpn)
+
+        with self.subTest("VPN servers deleted in the same transaction are skipped"):
+            org_settings = OrganizationConfigSettings.objects.create(
+                organization=org, context={"vpn_dev": "tap7"}
+            )
+            mocked_handler.reset_mock()
+            with self.captureOnCommitCallbacks(execute=True):
+                # as when the organization is deleted
+                org_settings.delete()
+                vpn.delete()
+            mocked_handler.assert_not_called()
+
     def test_key_validator(self):
         v = self._create_vpn()
         v.key = "key/key"
@@ -744,6 +785,31 @@ class TestWireguard(BaseTestVpn, TestWireguardVpnMixin, TestCase):
             self.assertIn("ip_address", context_keys)
             self.assertIn("server_ip_address", context_keys)
             self.assertIn("server_ip_network", context_keys)
+
+    def test_organization_variables_do_not_replace_generated_values(self):
+        org = self._get_org()
+        OrganizationConfigSettings.objects.create(
+            organization=org,
+            context={"ip_address": "10.99.0.1", "vpn_dev": "wg7"},
+        )
+        vpn = self._create_wireguard_vpn(organization=org)
+        vpn = Vpn.objects.get(pk=vpn.pk)
+        context = vpn.get_context()
+        self.assertEqual(
+            context["ip_address"],
+            vpn.ip.ip_address,
+            "organization variable replaced the IP address of the VPN server",
+        )
+        self.assertEqual(
+            context.get("vpn_dev"),
+            "wg7",
+            "organization variable missing from the VPN server context",
+        )
+        self.assertIn(
+            f"Address = {vpn.ip.ip_address}/",
+            vpn.backend_instance.render(),
+            "WireGuard server address not taken from its IP address",
+        )
 
     def test_auto_cert_false(self):
         device, vpn, template = self._create_wireguard_vpn_template(auto_cert=False)

@@ -370,6 +370,26 @@ class AbstractVpn(
         )
 
     @classmethod
+    def _resolve_organization_variables_dependency(cls, org_config_settings, **kwargs):
+        """
+        Return VPNs of the organization when settings
+        with variables are created or deleted.
+        """
+        # updates are handled by the dependency tracking ``context``
+        if kwargs.get("created") is False or not org_config_settings.context:
+            return []
+        return cls._resolve_organization_config_settings_dependency(org_config_settings)
+
+    @classmethod
+    def _handle_related_deletion(cls, vpn):
+        """
+        Same as ``handle_related_change``, unless the VPN was deleted
+        in the same transaction (e.g. together with its organization).
+        """
+        if cls.objects.filter(pk=vpn.pk).exists():
+            vpn.handle_related_change()
+
+    @classmethod
     def get_cache_dependencies(cls):
         return [
             # The VPN server's own change (create or update) invalidates its
@@ -423,6 +443,21 @@ class AbstractVpn(
                 track_fields=["context"],
                 resolve=cls._resolve_organization_config_settings_dependency,
                 target="handle_related_change",
+            ),
+            # Same when settings with variables are created
+            # (track_fields only compares updates) or deleted.
+            CacheDependency(
+                source="config.OrganizationConfigSettings",
+                signal="post_save",
+                on_create=True,
+                resolve=cls._resolve_organization_variables_dependency,
+                target="handle_related_change",
+            ),
+            CacheDependency(
+                source="config.OrganizationConfigSettings",
+                signal="post_delete",
+                resolve=cls._resolve_organization_variables_dependency,
+                target=cls._handle_related_deletion,
             ),
         ]
 
@@ -578,9 +613,16 @@ class AbstractVpn(
             c["node_id"] = self.node_id
         if self.network_id:
             c["network_id"] = self.network_id
-        # global variables, overridden by the organization variables
+        # global variables, overridden by the organization variables;
+        # organization variables do not replace the values generated above
         context = super().get_context()
-        context.update(self._get_organization_context())
+        context.update(
+            {
+                key: value
+                for key, value in self._get_organization_context().items()
+                if key not in c
+            }
+        )
         c.update(sorted(context.items()))
         return c
 

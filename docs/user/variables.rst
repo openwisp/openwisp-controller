@@ -66,7 +66,9 @@ the **Configuration Management Settings**.
 
 Organization variables can also be used in the configuration of the VPN
 servers of the same organization. Shared VPN servers, which do not belong
-to any organization, can only use global variables.
+to any organization, can only use global variables. Organization variables
+do not replace the values generated for the VPN server, such as its
+certificates, keys and IP address.
 
 5. Global Variables
 ~~~~~~~~~~~~~~~~~~~
