@@ -131,6 +131,8 @@ class TestConnectionAdmin(TestAdminMixin, CreateConnectionsMixin, TestCase):
         ]
         for expected in expected_list:
             self.assertIn(expected, html)
+        for unexpected in ["advanced-mode", "tomorrow_night_bright"]:
+            self.assertNotIn(unexpected, html)
 
     def test_credentials_jsonschema_view(self):
         url = reverse(CredentialsSchemaWidget.schema_view_name)

@@ -45,6 +45,7 @@ from .utils import (
 
 BatchCommand = load_model("connection", "BatchCommand")
 Command = load_model("connection", "Command")
+Credentials = load_model("connection", "Credentials")
 Device = load_model("config", "Device")
 Location = load_model("geo", "Location")
 DeviceLocation = load_model("geo", "DeviceLocation")
@@ -162,6 +163,25 @@ class TestDeviceAdmin(
             ),
             "the command input was rendered as HTML",
         )
+
+
+@tag("selenium_tests")
+class TestCredentialsAdmin(
+    CreateConnectionsMixin,
+    SeleniumTestMixin,
+    StaticLiveServerTestCase,
+):
+    def test_add_credentials(self):
+        self.login()
+        self.open(reverse("admin:connection_credentials_add"))
+        Select(self.find_element(By.ID, "id_connector")).select_by_visible_text("SSH")
+        self.find_element(By.ID, "id_name").send_keys("test-ssh")
+        self.find_element(By.NAME, "root[username]").send_keys("root")
+        self.find_element(By.NAME, "root[password]").send_keys("password", Keys.TAB)
+        self.find_element(By.NAME, "_save").click()
+        self.wait_for_admin_success_message(timeout=5)
+        credentials = Credentials.objects.get(name="test-ssh")
+        self.assertEqual(credentials.params["username"], "root")
 
 
 class BatchCommandAdminMixin(
