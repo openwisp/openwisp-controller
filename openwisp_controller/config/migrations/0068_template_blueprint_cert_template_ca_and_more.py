@@ -14,7 +14,7 @@ import openwisp_controller.config.base.template
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("config", "0065_whoisinfo_unreferenced_since"),
+        ("config", "0067_recalculate_checksums"),
         migrations.swappable_dependency(settings.CONFIG_CONFIG_MODEL),
         migrations.swappable_dependency(settings.CONFIG_TEMPLATE_MODEL),
         migrations.swappable_dependency(settings.DJANGO_X509_CA_MODEL),

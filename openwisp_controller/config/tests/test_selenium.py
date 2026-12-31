@@ -517,7 +517,7 @@ class TestDeviceAdmin(
         )
         self.assertFalse(device_cert.cert.revoked)
         self.assertEqual(device_cert.cert.name, "e2e-router")
-        
+
     def test_device_form_shows_template_name_as_text(self):
         name = '<b class="injected">template</b>'
         template = self._create_template(name=name, organization=None)
@@ -577,6 +577,7 @@ class TestDeviceAdmin(
             By.CLASS_NAME, "ow-notification-elem", timeout=10
         )
         self.assertIn("Device identity fields changed", notification.text)
+
 
 @tag("selenium_tests")
 class TestDeviceGroupAdmin(
