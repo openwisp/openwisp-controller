@@ -15,7 +15,6 @@ from django.test import RequestFactory, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils.html import escape
-from openwisp_controller.config.widgets import JsonSchemaWidget
 from swapper import load_model
 
 from openwisp_controller.connection.commands import (
