@@ -15,6 +15,7 @@ from django.test import RequestFactory, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils.html import escape
+from openwisp_controller.config.widgets import JsonSchemaWidget
 from swapper import load_model
 
 from openwisp_controller.connection.commands import (
@@ -26,6 +27,7 @@ from openwisp_controller.connection.commands import (
 
 from ... import settings as module_settings
 from ...config.admin import DeviceAdmin
+from ...config.widgets import JsonSchemaWidget
 from ...tests import _get_updated_templates_settings
 from ...tests.utils import TestAdminMixin
 from ..admin import BatchCommandAdmin, BatchCommandDeviceAdminMixin
@@ -133,6 +135,16 @@ class TestConnectionAdmin(TestAdminMixin, CreateConnectionsMixin, TestCase):
             self.assertIn(expected, html)
         for unexpected in ["advanced-mode", "tomorrow_night_bright"]:
             self.assertNotIn(unexpected, html)
+
+    def test_advanced_mode_widget_media(self):
+        html = JsonSchemaWidget().media.render()
+        expected_list = [
+            "config/js/lib/advanced-mode.js",
+            "config/js/lib/tomorrow_night_bright.js",
+            "config/css/lib/advanced-mode.css",
+        ]
+        for expected in expected_list:
+            self.assertIn(expected, html)
 
     def test_credentials_jsonschema_view(self):
         url = reverse(CredentialsSchemaWidget.schema_view_name)
