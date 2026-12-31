@@ -1,20 +1,171 @@
-#!/bin/bash
-set -e
+#!/usr/bin/env python
 
-coverage erase
+"""Run the CI suites or a validated focused Django test."""
 
-echo "Starting standard tests"
-coverage run runtests.py --parallel --exclude-tag=selenium_tests \
-  || coverage run ./runtests.py --exclude-tag=selenium_tests
+import os
+import subprocess
+import sys
 
-echo "Starting selenium browser tests"
-coverage run runtests.py --tag=selenium_tests --no-input --exclude-pytest
+import pytest
 
-echo "Starting tests for extensibility"
-SAMPLE_APP=1 coverage run ./runtests.py \
-  --parallel --exclude-tag=selenium_tests \
-  || SAMPLE_APP=1 coverage run ./runtests.py \
-  --exclude-tag=selenium_tests
+from openwisp_utils.test.runner import (
+    InvalidTestArgument,
+    compile_test_label_pattern,
+    prepare_focused_django_tests,
+    validate_test_labels,
+)
 
-coverage combine
-coverage xml
+
+def run_full_suite():
+    """Run the CI coverage configurations and their serial retries."""
+    command = ["coverage", "run", "./runtests", "--suite"]
+    default_env = os.environ.copy()
+    default_env.pop("SAMPLE_APP", None)
+    sample_env = {**default_env, "SAMPLE_APP": "1"}
+    exclude_selenium = ["--exclude-tag=selenium_tests"]
+
+    subprocess.run(["coverage", "erase"], check=True)
+    print("Starting standard tests", flush=True)
+    result = subprocess.run(
+        command + ["--parallel"] + exclude_selenium, env=default_env
+    )
+    if result.returncode:
+        subprocess.run(command + exclude_selenium, env=default_env, check=True)
+    print("Starting selenium browser tests", flush=True)
+    subprocess.run(
+        command + ["--tag=selenium_tests", "--no-input", "--exclude-pytest"],
+        env=default_env,
+        check=True,
+    )
+    print("Starting tests for extensibility", flush=True)
+    result = subprocess.run(command + ["--parallel"] + exclude_selenium, env=sample_env)
+    if result.returncode:
+        subprocess.run(command + exclude_selenium, env=sample_env, check=True)
+    subprocess.run(["coverage", "combine"], check=True)
+    subprocess.run(["coverage", "xml"], check=True)
+
+
+def run_focused_tests(arguments):
+    import django
+
+    sample_modules = tuple(
+        f"openwisp2.sample_{name}.tests"
+        for name in ("config", "connection", "geo", "pki", "subnet_division", "users")
+    )
+    pattern = compile_test_label_pattern(
+        module_roots=(
+            "openwisp_controller.tests",
+            "openwisp_controller.config.tests",
+            "openwisp_controller.connection.tests",
+            "openwisp_controller.geo.tests",
+            "openwisp_controller.pki.tests",
+            "openwisp_controller.subnet_division.tests",
+        ),
+        exact_modules=(
+            *sample_modules,
+            "openwisp_controller.config.whois.tests.tests",
+            "openwisp_controller.geo.estimated_location.tests.tests",
+        ),
+    )
+    try:
+        labels = prepare_focused_django_tests(
+            arguments, pattern, sample_modules, ("--failfast", "--noinput")
+        )
+        os.environ["TESTING"] = "1"
+        os.environ["DJANGO_SETTINGS_MODULE"] = "openwisp2.settings"
+        sys.path.insert(0, "tests")
+        django.setup()
+        validate_test_labels(labels)
+    except InvalidTestArgument as error:
+        print(error, file=sys.stderr)
+        return 2
+    from django.core.management import execute_from_command_line
+
+    execute_from_command_line(sys.argv)
+    return 0
+
+
+def run_tests(extra_args, settings_module, test_app):
+    """
+    Run Django tests with the specified settings module in a separate subprocess.
+    """
+    args = [
+        "./tests/manage.py",
+        "test",
+        test_app,
+        "--settings",
+        settings_module,
+        "--pythonpath",
+        "tests",
+    ]
+    args.extend(extra_args)
+    if os.environ.get("COVERAGE_RUN", False):
+        # Since the Django tests are run in a separate process (using subprocess),
+        # we need to run coverage in the subprocess as well.
+        args = ["coverage", "run"] + args
+    result = subprocess.run(args)
+    if result.returncode != 0:
+        sys.exit(result.returncode)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 1 or sys.argv[1:] == ["tests/test_runner.py"]:
+        try:
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "unittest",
+                    "discover",
+                    "-s",
+                    "tests",
+                    "-p",
+                    "test_runner.py",
+                ],
+                check=True,
+            )
+        except subprocess.CalledProcessError as error:
+            sys.exit(error.returncode)
+        if len(sys.argv) > 1:
+            sys.exit(0)
+    if len(sys.argv) == 1:
+        try:
+            run_full_suite()
+        except subprocess.CalledProcessError as error:
+            sys.exit(error.returncode)
+        sys.exit(0)
+    if sys.argv[1] != "--suite":
+        sys.exit(run_focused_tests(sys.argv[1:]))
+
+    allowed_suites = (
+        ["--parallel", "--exclude-tag=selenium_tests"],
+        ["--exclude-tag=selenium_tests"],
+        ["--tag=selenium_tests", "--no-input", "--exclude-pytest"],
+    )
+    if sys.argv[2:] not in allowed_suites:
+        print("Unsupported test argument", file=sys.stderr)
+        sys.exit(2)
+
+    # Configure Django settings for test execution
+    # (sets Celery to eager mode, configures in-memory channels layer, etc.)
+    os.environ.setdefault("TESTING", "1")
+    args = sys.argv.copy()[2:]
+    exclude_pytest = "--exclude-pytest" in args
+    if exclude_pytest:
+        args.pop(args.index("--exclude-pytest"))
+    # normal tests vs SAMPLE_APP
+    if not os.environ.get("SAMPLE_APP", False):
+        test_app = "openwisp_controller"
+        app_dir = "openwisp_controller/"
+    else:
+        test_app = "openwisp2"
+        app_dir = "tests/openwisp2/"
+        args += ["--exclude-tag", "slow"]
+    # Run Django tests
+    django_tests = run_tests(args, "openwisp2.settings", test_app)
+    # Run pytest tests
+    if not exclude_pytest:
+        # Used to test django-channels
+        sys.exit(pytest.main([app_dir]))
+    else:
+        sys.exit(django_tests)

@@ -225,19 +225,20 @@ Create ``asgi.py`` in your project folder and add following lines in it:
     from channels.security.websocket import AllowedHostsOriginValidator
     from django.core.asgi import get_asgi_application
 
-    from openwisp_controller.routing import get_routes
+    django_asgi_app = get_asgi_application()
 
-    # You can also add your routes like this
-    from my_app.routing import my_routes
+    from openwisp_controller.routing import get_routes
 
     application = ProtocolTypeRouter(
         {
-            "http": get_asgi_application(),
+            "http": django_asgi_app,
             "websocket": AllowedHostsOriginValidator(
-                AuthMiddlewareStack(URLRouter(get_routes() + my_routes))
+                AuthMiddlewareStack(URLRouter(get_routes()))
             ),
         }
     )
+
+To add custom routes, append them to ``get_routes()`` in the URL router.
 
 9. Other Settings
 -----------------
@@ -248,7 +249,7 @@ Add the following settings to ``settings.py``:
 
     FORM_RENDERER = "django.forms.renderers.TemplatesSetting"
 
-    ASGI_APPLICATION = "my_project.asgi.application"
+    ASGI_APPLICATION = "mycontroller.asgi.application"
     CHANNEL_LAYERS = {
         "default": {"BACKEND": "channels.layers.InMemoryChannelLayer"},
     }
@@ -355,6 +356,7 @@ Once you have created the models, add the following to your
     CONNECTION_CREDENTIALS_MODEL = "sample_connection.Credentials"
     CONNECTION_DEVICECONNECTION_MODEL = "sample_connection.DeviceConnection"
     CONNECTION_COMMAND_MODEL = "sample_connection.Command"
+    CONNECTION_BATCHCOMMAND_MODEL = "sample_connection.BatchCommand"
     SUBNET_DIVISION_SUBNETDIVISIONRULE_MODEL = "sample_subnet_division.SubnetDivisionRule"
     SUBNET_DIVISION_SUBNETDIVISIONINDEX_MODEL = "sample_subnet_division.SubnetDivisionIndex"
 
@@ -721,8 +723,6 @@ defined in the base classes to test your own behavior.
 
 See the tests in sample_app to find out how to do this.
 
-- `project common tests.py
-  <https://github.com/openwisp/openwisp-controller/tree/master/tests/openwisp2/tests.py>`_
 - `sample_config tests.py
   <https://github.com/openwisp/openwisp-controller/tree/master/tests/openwisp2/sample_config/tests.py>`_
 - `sample_geo tests.py

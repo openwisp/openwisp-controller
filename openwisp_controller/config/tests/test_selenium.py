@@ -496,7 +496,6 @@ class TestDeviceAdmin(
         )
         device = self._create_device(organization=org, name="e2e-router")
         self._create_config(device=device)
-
         self.login()
         self.open(
             reverse(f"admin:{self.config_app_label}_device_change", args=[device.id])
@@ -518,6 +517,33 @@ class TestDeviceAdmin(
         )
         self.assertFalse(device_cert.cert.revoked)
         self.assertEqual(device_cert.cert.name, "e2e-router")
+        
+    def test_device_form_shows_template_name_as_text(self):
+        name = '<b class="injected">template</b>'
+        template = self._create_template(name=name, organization=None)
+        device = self._create_config(organization=self._get_org()).device
+        self.login()
+        self.open(
+            reverse(f"admin:{self.config_app_label}_device_change", args=[device.id])
+            + "#config-group"
+        )
+        self.hide_loading_overlay()
+        label = self.find_element(
+            by=By.XPATH,
+            value=(
+                f'//ul[contains(@class,"sortedm2m-items")]'
+                f'//input[@value="{template.id}" and @data-required]/parent::label'
+            ),
+        )
+        self.assertEqual(
+            label.text.strip(), name, "the template name is not displayed as text"
+        )
+        self.assertFalse(
+            self.web_driver.find_elements(
+                By.CSS_SELECTOR, "ul.sortedm2m-items .injected"
+            ),
+            "the template name was rendered as HTML",
+        )
 
     def test_device_identity_change_notification(self):
         org = self._get_org()
@@ -551,7 +577,6 @@ class TestDeviceAdmin(
             By.CLASS_NAME, "ow-notification-elem", timeout=10
         )
         self.assertIn("Device identity fields changed", notification.text)
-
 
 @tag("selenium_tests")
 class TestDeviceGroupAdmin(
@@ -782,7 +807,7 @@ class TestDeviceAdminUnsavedChanges(
             self._override_unsaved_changes_alert()
             # Simulate navigating away from the page
             self.find_element(
-                by=By.XPATH, value='//*[@id="main-content"]/div[2]/a[3]'
+                by=By.XPATH, value='(//*[contains(@class, "breadcrumbs")]//a)[3]'
             ).click()
             if self._is_unsaved_changes_alert_present():
                 self.fail("Unsaved changes alert displayed without any change")

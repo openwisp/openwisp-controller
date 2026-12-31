@@ -9,25 +9,17 @@ openwisp-controller
     :target: https://coveralls.io/r/openwisp/openwisp-controller
     :alt: Test Coverage
 
-.. image:: https://img.shields.io/librariesio/release/github/openwisp/openwisp-controller
-    :target: https://libraries.io/github/openwisp/openwisp-controller#repository_dependencies
-    :alt: Dependency monitoring
-
 .. image:: https://img.shields.io/gitter/room/nwjs/nw.js.svg
     :target: https://gitter.im/openwisp/general
     :alt: Chat
 
 .. image:: https://badge.fury.io/py/openwisp-controller.svg
-    :target: http://badge.fury.io/py/openwisp-controller
+    :target: https://pypi.org/project/openwisp-controller/
     :alt: Pypi Version
 
 .. image:: https://pepy.tech/badge/openwisp-controller
     :target: https://pepy.tech/project/openwisp-controller
     :alt: Downloads
-
-.. image:: https://img.shields.io/badge/code%20style-black-000000.svg
-    :target: https://pypi.org/project/black/
-    :alt: code style: black
 
 .. image:: https://raw.githubusercontent.com/openwisp/openwisp-controller/docs/docs/controller_demo.gif
     :target: https://github.com/openwisp/openwisp-controller/tree/docs/docs/controller_demo.gif
