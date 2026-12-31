@@ -1,4 +1,5 @@
 import json
+import threading
 import uuid
 from subprocess import CalledProcessError, TimeoutExpired
 from unittest import mock
@@ -7,7 +8,7 @@ import requests
 from celery.exceptions import Retry, SoftTimeLimitExceeded
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models.signals import post_save
 from django.db.utils import IntegrityError
 from django.test import TestCase, TransactionTestCase
@@ -1041,6 +1042,30 @@ class TestWireguardTransaction(BaseTestVpn, TestWireguardVpnMixin, TransactionTe
                 kept.delete(check_deactivated=False)
             self.assertEqual(mocked_post.call_count, 1)
 
+        with self.subTest("rolled back transaction does not affect the next one"):
+            mocked_post.reset_mock()
+            with self.assertRaises(IntegrityError), transaction.atomic():
+                vpn.save()
+                raise IntegrityError
+            self.assertEqual(mocked_post.call_count, 0)
+            vpn.save()
+            self.assertEqual(mocked_post.call_count, 1)
+
+        with self.subTest("transactions in two threads send one request each"):
+
+            def trigger_in_thread():
+                vpn._trigger_webhook()
+                connection.close()
+
+            mocked_post.reset_mock()
+            with transaction.atomic():
+                vpn._trigger_webhook()
+                thread = threading.Thread(target=trigger_in_thread)
+                thread.start()
+                thread.join()
+                self.assertEqual(mocked_post.call_count, 1)
+            self.assertEqual(mocked_post.call_count, 2)
+
         with self.subTest("one request per affected VPN"):
             vpn2 = self._create_wireguard_vpn(
                 name="test2",
@@ -1128,38 +1153,28 @@ class TestWireguardTransaction(BaseTestVpn, TestWireguardVpnMixin, TransactionTe
                 )
             mocked_delay.assert_not_called()
 
-    @mock.patch("openwisp_controller.config.tasks.requests.post")
-    def test_webhook_auth_token_cleared_in_transaction(self, mocked_post):
-        mocked_post.return_value = self.mock_response
-        _, vpn, _ = self._create_wireguard_vpn_template(
-            vpn_options={
-                "webhook_endpoint": "https://example.com/trigger-update",
-                "auth_token": "openwisp",
-            }
-        )
-        with mock.patch.object(trigger_vpn_server_endpoint, "delay") as mocked_delay:
-            with transaction.atomic():
+        with self.subTest("token cleared before commit"):
+            with (
+                mock.patch.object(trigger_vpn_server_endpoint, "delay") as mocked_delay,
+                transaction.atomic(),
+            ):
                 vpn.webhook_endpoint = "https://example.com/trigger-update"
+                vpn.auth_token = "openwisp"
                 vpn.save()
                 vpn.auth_token = ""
                 vpn.save()
-        mocked_delay.assert_not_called()
+            mocked_delay.assert_not_called()
 
-    @mock.patch("openwisp_controller.config.tasks.requests.post")
-    def test_webhook_vpn_deleted_in_transaction(self, mocked_post):
-        mocked_post.return_value = self.mock_response
-        _, vpn, _ = self._create_wireguard_vpn_template(
-            vpn_options={
-                "webhook_endpoint": "https://example.com/trigger-update",
-                "auth_token": "openwisp",
-            }
-        )
-        with mock.patch.object(trigger_vpn_server_endpoint, "delay") as mocked_delay:
-            with transaction.atomic():
+        with self.subTest("VPN deleted before commit"):
+            with (
+                mock.patch.object(trigger_vpn_server_endpoint, "delay") as mocked_delay,
+                transaction.atomic(),
+            ):
                 vpn.webhook_endpoint = "https://example.com/trigger-update"
+                vpn.auth_token = "openwisp"
                 vpn.save()
                 Vpn.objects.filter(pk=vpn.pk).delete()
-        mocked_delay.assert_not_called()
+            mocked_delay.assert_not_called()
 
 
 class TestVxlan(BaseTestVpn, TestVxlanWireguardVpnMixin, TestCase):

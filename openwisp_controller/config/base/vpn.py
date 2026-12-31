@@ -3,6 +3,7 @@ import ipaddress
 import json
 import logging
 import subprocess
+import threading
 from copy import deepcopy
 from functools import partial
 from subprocess import CalledProcessError, TimeoutExpired
@@ -39,6 +40,19 @@ from .base import BaseConfig, ConfigChecksumCacheMixin
 from .cache import CacheDependency, CacheInvalidationMixin, _resolve_pk_snapshot
 
 logger = logging.getLogger(__name__)
+
+
+class _PendingWebhooks(threading.local):
+    """IDs of the VPNs whose webhook waits for commit in the current thread.
+
+    A rollback leaves its ID here, which sends nothing without a callback.
+    """
+
+    def __init__(self):
+        self.vpn_ids = set()
+
+
+_pending_webhooks = _PendingWebhooks()
 
 
 def _peer_cache_key(vpn):
@@ -494,20 +508,17 @@ class AbstractVpn(
 
     def _trigger_webhook(self):
         """Queues the webhook update after commit, once per VPN and transaction."""
-        callback = partial(self._send_webhook, vpn_id=self.pk)
-        # Bulk operations change many peers in one transaction and the task
-        # reads the peers after commit, so one request covers all of them.
-        for _sids, func, _robust in transaction.get_connection().run_on_commit:
-            if (
-                isinstance(func, partial)
-                and func.func == callback.func
-                and func.keywords == callback.keywords
-            ):
-                return
-        transaction.on_commit(callback)
+        # Register a callback for each change, because a rolled back savepoint
+        # drops its own callbacks. The first one that runs sends the request.
+        _pending_webhooks.vpn_ids.add(self.pk)
+        transaction.on_commit(partial(self._send_webhook, vpn_id=self.pk))
 
     @classmethod
     def _send_webhook(cls, vpn_id):
+        # The task reads the peers after commit, so one request covers all changes.
+        if vpn_id not in _pending_webhooks.vpn_ids:
+            return
+        _pending_webhooks.vpn_ids.remove(vpn_id)
         # The VPN may have changed since the callback was registered. Check the
         # backend too, because ZeroTier keeps its controller token in auth_token.
         queryset = cls.objects.filter(pk=vpn_id, backend__icontains="wireguard")
