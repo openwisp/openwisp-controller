@@ -471,11 +471,71 @@ class TestSubnetDivisionRule(
             rule.number_of_subnets + (rule.number_of_subnets * rule.number_of_ips),
         )
 
+        with self.assertRaises(ValidationError):
+            rule.delete()
+        self.assertTrue(SubnetDivisionRule.objects.filter(pk=rule.pk).exists())
+        self.assertEqual(subnet_query.count(), rule.number_of_subnets)
+
+        # once no configuration uses the rule, it can be deleted
+        self.config.delete()
         rule.delete()
 
         self.assertEqual(subnet_query.count(), 0)
         self.assertEqual(ip_query.count(), 0)
         self.assertEqual(SubnetDivisionIndex.objects.count(), 0)
+
+    def test_rule_queryset_delete_refused_when_in_use(self):
+        rule = self._get_vpn_subdivision_rule()
+        self.config.templates.add(self.template)
+        with self.assertRaises(ValidationError):
+            SubnetDivisionRule.objects.filter(pk=rule.pk).delete()
+        self.assertTrue(SubnetDivisionRule.objects.filter(pk=rule.pk).exists())
+
+    def test_master_subnet_delete_refused_when_rule_in_use(self):
+        rule = self._get_vpn_subdivision_rule()
+        self.config.templates.add(self.template)
+        with self.assertRaises(ValidationError):
+            self.master_subnet.delete()
+        self.assertTrue(SubnetDivisionRule.objects.filter(pk=rule.pk).exists())
+        self.assertTrue(Subnet.objects.filter(pk=self.master_subnet.pk).exists())
+
+    def test_organization_delete_not_blocked_by_rule_in_use(self):
+        rule = self._get_vpn_subdivision_rule()
+        self.config.templates.add(self.template)
+        self.org.delete()
+        self.assertFalse(SubnetDivisionRule.objects.filter(pk=rule.pk).exists())
+
+    def test_rule_delete_cleanup_keeps_subnets_of_rule_in_use(self):
+        # rule "A" left an index without configuration on "parent", which
+        # contains the master subnet of rule "B", used by a device
+        rule_a = self._get_vpn_subdivision_rule(label="A")
+        parent = self._create_subnet(
+            subnet="10.0.1.0/24",
+            master_subnet=self.master_subnet,
+            organization=self.org,
+        )
+        SubnetDivisionIndex.objects.create(
+            keyword="A_subnet9", subnet=parent, rule=rule_a
+        )
+        child = self._create_subnet(
+            subnet="10.0.1.0/25", master_subnet=parent, organization=self.org
+        )
+        rule_b = self._get_device_subdivision_rule(
+            label="B",
+            master_subnet=child,
+            size=28,
+            number_of_subnets=1,
+            number_of_ips=1,
+        )
+        self.assertTrue(
+            SubnetDivisionRule.filter_in_use(
+                SubnetDivisionRule.objects.filter(pk=rule_b.pk)
+            ).exists()
+        )
+        rule_a.delete()
+        self.assertTrue(SubnetDivisionRule.objects.filter(pk=rule_b.pk).exists())
+        self.assertTrue(Subnet.objects.filter(pk=parent.pk).exists())
+        self.assertTrue(Subnet.objects.filter(pk=child.pk).exists())
 
     def test_vpnclient_deleted(self):
         rule = self._get_vpn_subdivision_rule()
@@ -1045,10 +1105,12 @@ class TestSubnetDivisionRule(
             self.subnet_query.exclude(id=self.master_subnet.id).count(),
             rule1.number_of_subnets + rule2.number_of_subnets,
         )
-        rule2.delete()
+        with self.assertRaises(ValidationError):
+            rule2.delete()
+        self.assertTrue(SubnetDivisionRule.objects.filter(pk=rule2.pk).exists())
         self.assertEqual(
             self.subnet_query.exclude(id=self.master_subnet.id).count(),
-            rule1.number_of_subnets,
+            rule1.number_of_subnets + rule2.number_of_subnets,
         )
 
     def test_single_subnet_multiple_device_rule(self):
@@ -1058,10 +1120,12 @@ class TestSubnetDivisionRule(
             self.subnet_query.exclude(id=self.master_subnet.id).count(),
             rule1.number_of_subnets + rule2.number_of_subnets,
         )
-        rule2.delete()
+        with self.assertRaises(ValidationError):
+            rule2.delete()
+        self.assertTrue(SubnetDivisionRule.objects.filter(pk=rule2.pk).exists())
         self.assertEqual(
             self.subnet_query.exclude(id=self.master_subnet.id).count(),
-            rule1.number_of_subnets,
+            rule1.number_of_subnets + rule2.number_of_subnets,
         )
 
     def test_single_subnet_vpn_device_rule(self):

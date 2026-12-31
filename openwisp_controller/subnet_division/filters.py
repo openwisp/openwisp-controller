@@ -1,4 +1,6 @@
 from django.contrib import admin
+from django.contrib.admin.options import IncorrectLookupParameters
+from django.core.exceptions import ValidationError
 from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
 from swapper import load_model
@@ -60,6 +62,31 @@ class DeviceFilter(SimpleInputFilter):
                     config__device__name=self.value()
                 ).values_list("subnet_id")
             )
+
+
+class DeviceSubnetDivisionRuleFilter(admin.SimpleListFilter):
+    """
+    Filters devices whose configuration uses subnets or IPs
+    provisioned by a subnet division rule
+    """
+
+    title = _("subnet division rule")
+    parameter_name = "subnet_division_rule"
+
+    def lookups(self, request, model_admin):
+        rules = SubnetDivisionRule.objects.order_by("label")
+        if not request.user.is_superuser:
+            rules = rules.filter(organization__in=request.user.organizations_managed)
+        return rules.values_list("id", "label")
+
+    def queryset(self, request, queryset):
+        if self.value() is None:
+            return queryset
+        try:
+            rule_id = SubnetDivisionRule._meta.pk.to_python(self.value())
+        except ValidationError as error:
+            raise IncorrectLookupParameters(error)
+        return queryset.filter(config__subnetdivisionindex__rule_id=rule_id).distinct()
 
 
 class VpnFilter(AutocompleteFilter):

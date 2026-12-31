@@ -1,6 +1,11 @@
 from django.contrib import admin
+from django.contrib.admin.utils import NestedObjects
+from django.core.exceptions import ValidationError
+from django.db import router
+from django.forms.models import BaseInlineFormSet
 from django.urls import reverse
 from django.utils.html import format_html
+from django.utils.text import capfirst
 from django.utils.translation import gettext_lazy as _
 from openwisp_ipam.admin import IpAddressAdmin as BaseIpAddressAdmin
 from openwisp_ipam.admin import SubnetAdmin as BaseSubnetAdmin
@@ -11,7 +16,13 @@ from openwisp_users.multitenancy import MultitenantAdminMixin
 from openwisp_utils.admin import HelpTextStackedInline, TimeReadonlyAdminMixin
 
 from . import settings as app_settings
-from .filters import DeviceFilter, SubnetDivisionRuleFilter, SubnetFilter, VpnFilter
+from .filters import (
+    DeviceFilter,
+    DeviceSubnetDivisionRuleFilter,
+    SubnetDivisionRuleFilter,
+    SubnetFilter,
+    VpnFilter,
+)
 
 SubnetDivisionRule = load_model("subnet_division", "SubnetDivisionRule")
 SubnetDivisionIndex = load_model("subnet_division", "SubnetDivisionIndex")
@@ -20,10 +31,48 @@ IpAddress = load_model("openwisp_ipam", "IpAddress")
 Device = load_model("config", "Device")
 
 
+def affected_devices_link(rule):
+    url = reverse(
+        f"admin:{Device._meta.app_label}_{Device._meta.model_name}_changelist"
+    )
+    return format_html(
+        '<a href="{}?subnet_division_rule={}">{}</a>',
+        url,
+        rule.pk,
+        _("view affected devices"),
+    )
+
+
+class SubnetDivisionRuleInlineFormSet(BaseInlineFormSet):
+    """
+    Shows an error when deleting a rule which is used by device
+    configurations from the subnet page, where rules are edited inline.
+    Without this, the deletion would only be refused by the model after
+    the form had been accepted.
+    """
+
+    def clean(self):
+        super().clean()
+        for form in self.forms:
+            if not form.instance.pk or not form.cleaned_data.get("DELETE"):
+                continue
+            try:
+                form.instance.validate_deletion()
+            except ValidationError as error:
+                raise ValidationError(
+                    format_html(
+                        "{} ({})",
+                        error.message,
+                        affected_devices_link(form.instance),
+                    )
+                )
+
+
 class SubnetDivisionRuleInlineAdmin(
     MultitenantAdminMixin, TimeReadonlyAdminMixin, HelpTextStackedInline
 ):
     model = SubnetDivisionRule
+    formset = SubnetDivisionRuleInlineFormSet
     extra = 0
     help_text = {
         "text": _(
@@ -43,6 +92,7 @@ class SubnetDivisionRuleInlineAdmin(
 
 # Monkey patching DeviceAdmin to allow filtering using subnet
 DeviceAdmin.list_filter.append(SubnetFilter)
+DeviceAdmin.list_filter.append(DeviceSubnetDivisionRuleFilter)
 
 # NOTE: Monkey patching SubnetAdmin didn't work for adding readonly_field
 # to change_view because of TimeReadonlyAdminMixin.
@@ -61,6 +111,31 @@ class SubnetAdmin(BaseSubnetAdmin):
     inlines = [SubnetDivisionRuleInlineAdmin] + list(BaseSubnetAdmin.inlines)
     list_display = BaseSubnetAdmin.list_display
     list_display.insert(list_display.index("created"), "related_device")
+
+    def get_deleted_objects(self, objs, request):
+        deleted_objects, model_count, perms_needed, protected = (
+            super().get_deleted_objects(objs, request)
+        )
+        # Deleting a subnet also deletes the rules of the subnet and of its
+        # child subnets, which is refused while they are used by device
+        # configurations. Listing those rules as protected makes the
+        # confirmation page explain why the deletion is not possible.
+        collector = NestedObjects(using=router.db_for_write(self.model))
+        collector.collect(objs)
+        rule_ids = [
+            rule.pk for rule in collector.model_objs.get(SubnetDivisionRule, [])
+        ]
+        rules = SubnetDivisionRule.objects.filter(pk__in=rule_ids)
+        for rule in SubnetDivisionRule.filter_in_use(rules):
+            protected.append(
+                format_html(
+                    "{}: {} ({})",
+                    capfirst(SubnetDivisionRule._meta.verbose_name),
+                    rule.label,
+                    affected_devices_link(rule),
+                )
+            )
+        return deleted_objects, model_count, perms_needed, protected
 
     def get_queryset(self, request):
         qs = super().get_queryset(request)

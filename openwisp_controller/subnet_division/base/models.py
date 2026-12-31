@@ -234,9 +234,56 @@ class AbstractSubnetDivisionRule(TimeStampedEditableModel, OrgMixin):
             "subnet_division", "SubnetDivisionIndex"
         )
 
-        Subnet.objects.filter(
+        candidates = Subnet.objects.filter(
             id__in=SubnetDivisionIndex.objects.filter(rule_id=None).values("subnet_id")
-        ).delete()
+        )
+        if not candidates.exists():
+            return
+        # Deleting a subnet also deletes the subnets inside it and the rules
+        # using them as master subnet, hence the master subnets of rules in
+        # use, and the subnets containing them, are kept.
+        in_use = self.filter_in_use(self.__class__.objects.all())
+        kept = set()
+        level = set(in_use.values_list("master_subnet_id", flat=True))
+        while level:
+            kept |= level
+            level = (
+                set(
+                    Subnet.objects.filter(
+                        id__in=level, master_subnet__isnull=False
+                    ).values_list("master_subnet_id", flat=True)
+                )
+                - kept
+            )
+        candidates.exclude(id__in=kept).delete()
+
+    @classmethod
+    def filter_in_use(cls, queryset):
+        """Rules whose subnets or IPs are used by device configurations."""
+        return queryset.filter(subnetdivisionindex__config__isnull=False).distinct()
+
+    def validate_deletion(self):
+        # Deleting the rule would leave the configurations which use its
+        # variables (e.g. "{{ OW_subnet1 }}") unresolved. Only the user
+        # can decide how to fix those, so the deletion is refused.
+        if self.filter_in_use(self.__class__.objects.filter(pk=self.pk)).exists():
+            raise ValidationError(
+                _(
+                    "This subnet division rule is used by device configurations "
+                    "and cannot be deleted."
+                )
+            )
+
+    @classmethod
+    def pre_delete(cls, instance, origin=None, **kwargs):
+        # Deleting an organization also deletes its device configurations,
+        # so nothing is left behind and the deletion must not be blocked.
+        Organization = swapper.load_model("openwisp_users", "Organization")
+        if isinstance(origin, Organization) or (
+            getattr(origin, "model", None) is Organization
+        ):
+            return
+        instance.validate_deletion()
 
     @classmethod
     def pre_save(cls, instance, **kwargs):

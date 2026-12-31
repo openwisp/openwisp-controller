@@ -146,6 +146,10 @@ Important notes for using Subnet Division
 - Provisioned IPs must follow the :ref:`IPAM address usability rules
   <ipam_address_usability>`; rules requesting more usable IPs than a child
   subnet can hold are rejected.
+- A subnet division rule cannot be deleted while device configurations use
+  its subnets or IPs, because their configuration variables would no
+  longer resolve. The same applies to deleting its master subnet. In the
+  admin, the error links to the affected devices.
 - The example provided used the :ref:`VPN subnet division rule
   <vpn_rule>`. Similarly, the :ref:`device subnet division rule
   <device_rule>` can be employed, requiring only :ref:`the creation of a
@@ -186,7 +190,8 @@ breaking configurations of existing devices.
 If you need to modify any of these fields (**Size**, **Number of
 Subnets**, or **Number of IPs**), we recommend to proceed as follows:
 
-1. Delete the existing rule.
+1. Delete the existing rule (devices must stop using it first, see the
+   notes above).
 2. Create a new rule.
 
 The automation will provision new subnets and addresses according to the
