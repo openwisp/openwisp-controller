@@ -268,8 +268,8 @@ class AbstractVpn(
             self.ip = self._auto_create_ip()
         if self._is_backend_type("zerotier"):
             config = deepcopy(self.config["zerotier"][0])
-            config["name"] = self.name
             if created:
+                config["name"] = self.name
                 self._create_zt_server(config)
         try:
             super().save(*args, **kwargs)
@@ -314,14 +314,11 @@ class AbstractVpn(
             "private_key",
             "network_id",
         ]
-        current = self._meta.model.objects.only("name", *attrs).get(pk=self.pk)
+        current = self._meta.model.objects.only(*attrs).get(pk=self.pk)
         for attr in attrs:
             if getattr(self, attr) != getattr(current, attr):
                 self._send_vpn_modified_after_save = True
                 break
-        if not self._send_vpn_modified_after_save and self._is_backend_type("zerotier"):
-            if self.name != current.name:
-                self._send_vpn_modified_after_save = True
 
     def _send_vpn_modified_signal(self):
         vpn_server_modified.send(sender=self.__class__, instance=self)
@@ -589,7 +586,9 @@ class AbstractVpn(
             )
             context[context_keys["vpn_subnet"]] = str(self.subnet.subnet)
         if self._is_backend_type("zerotier") and self.network_id:
-            context[context_keys["network_name"]] = self.name
+            context[context_keys["network_name"]] = (
+                self.config.get("zerotier", [{}])[0].get("name") or self.name
+            )
             context[context_keys["node_id"]] = self.node_id
             context[context_keys["network_id"]] = self.network_id
         return context

@@ -1,12 +1,15 @@
 import json
 import uuid
+from importlib import import_module
 from subprocess import CalledProcessError, TimeoutExpired
 from unittest import mock
 
 import requests
 from celery.exceptions import Retry, SoftTimeLimitExceeded
+from django.apps import apps
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.db import connection
 from django.db.models.signals import post_save
 from django.db.utils import IntegrityError
 from django.test import TestCase, TransactionTestCase
@@ -1531,6 +1534,91 @@ class TestZeroTier(BaseTestVpn, TestZeroTierVpnMixin, TestCase):
                 expected_error_dict, context_manager.exception.message_dict
             )
 
+    @mock.patch(_ZT_SERVICE_REQUESTS)
+    def test_zerotier_network_name_independent_of_vpn_name(self, mock_requests):
+        mock_requests.get.side_effect = [
+            self._get_mock_response(200, response=self._TEST_ZT_NODE_CONFIG)
+        ]
+        mock_requests.post.side_effect = [self._get_mock_response(200)]
+        template = self._create_template(
+            name="test-zerotier-template",
+            type="vpn",
+            vpn=self._create_zerotier_vpn(name="original-name"),
+            organization=self._get_org(),
+        )
+        pk = template.vpn.pk.hex
+        network_name_key = f"network_name_{pk}"
+        original_context = template.get_context()
+        original_network_name = original_context[network_name_key]
+        self.assertEqual(
+            original_network_name,
+            template.vpn.config.get("zerotier", [{}])[0].get("name"),
+        )
+        vpn = template.vpn
+        vpn.name = "renamed-vpn"
+        mock_requests.reset_mock()
+        mock_requests.get.side_effect = [
+            self._get_mock_response(200, response=self._TEST_ZT_NODE_CONFIG)
+        ]
+        vpn.full_clean()
+        with mock.patch.object(vpn, "_update_zt_server") as mocked_update:
+            vpn.save()
+        mocked_update.assert_called_once()
+        self.assertEqual(mocked_update.call_args.args[0]["name"], original_network_name)
+        template.vpn.refresh_from_db()
+        updated_context = template.get_context()
+        self.assertEqual(updated_context[network_name_key], original_network_name)
+        self.assertNotEqual(updated_context[network_name_key], template.vpn.name)
+
+    @mock.patch(_ZT_SERVICE_REQUESTS)
+    def test_zerotier_network_name_backfill_migration(self, mock_requests):
+        mock_requests.get.return_value = self._get_mock_response(
+            200, response=self._TEST_ZT_NODE_CONFIG
+        )
+        mock_requests.post.side_effect = lambda *args, **kwargs: (
+            self._get_mock_response(200)
+        )
+        migration = import_module(
+            "openwisp_controller.config.migrations.0068_backfill_zerotier_network_name"
+        )
+        vpn = self._create_zerotier_vpn(name="legacy-name")
+        openvpn = self._create_vpn(name="openvpn")
+        openvpn_config = openvpn.config
+
+        def run_migration():
+            migration.backfill_zerotier_network_name(apps, connection.schema_editor())
+            vpn.refresh_from_db()
+
+        with self.subTest("Existing network name is preserved"):
+            expected_config = vpn.config
+            run_migration()
+            self.assertEqual(vpn.config, expected_config)
+            self.assertNotEqual(vpn.config["zerotier"][0]["name"], vpn.name)
+
+        with self.subTest("Missing network name is filled and survives rename"):
+            legacy_config = {"zerotier": [dict(vpn.config["zerotier"][0])]}
+            del legacy_config["zerotier"][0]["name"]
+            Vpn.objects.filter(pk=vpn.pk).update(config=legacy_config)
+            run_migration()
+            self.assertEqual(
+                vpn.config,
+                {"zerotier": [{**legacy_config["zerotier"][0], "name": "legacy-name"}]},
+            )
+            vpn.name = "renamed-vpn"
+            vpn.full_clean()
+            with mock.patch.object(vpn, "_update_zt_server") as mocked_update:
+                vpn.save()
+            self.assertEqual(mocked_update.call_args.args[0]["name"], "legacy-name")
+            vpn.refresh_from_db()
+            self.assertEqual(
+                vpn.get_vpn_server_context()[f"network_name_{vpn.pk.hex}"],
+                "legacy-name",
+            )
+
+        with self.subTest("Other backends are not changed"):
+            openvpn.refresh_from_db()
+            self.assertEqual(openvpn.config, openvpn_config)
+
     def test_zerotier_change_vpn_backend_with_vpnclient(self):
         vpn = self._create_vpn(name="new", backend=self._BACKENDS["openvpn"])
         subnet = self._create_subnet(
@@ -1565,7 +1653,7 @@ class TestZeroTier(BaseTestVpn, TestZeroTierVpnMixin, TestCase):
 
     @mock.patch(_ZT_GENERATE_IDENTITY_SUBPROCESS)
     @mock.patch(_ZT_SERVICE_REQUESTS)
-    def test_zerotier_vpn_name_change_sends_signal(
+    def test_zerotier_vpn_name_change_does_not_send_signal(
         self, mock_requests, mock_subprocess
     ):
         mock_requests.get.side_effect = [
@@ -1584,12 +1672,11 @@ class TestZeroTier(BaseTestVpn, TestZeroTierVpnMixin, TestCase):
             vpn.name = "updated-zerotier-vpn"
             vpn.save()
 
-        handler.assert_called_once()
-        self.assertEqual(handler.call_args[1]["instance"].pk, vpn.pk)
+        handler.assert_not_called()
 
     @mock.patch(_ZT_GENERATE_IDENTITY_SUBPROCESS)
     @mock.patch(_ZT_SERVICE_REQUESTS)
-    def test_zerotier_vpn_name_change_updates_client_checksum(
+    def test_zerotier_vpn_name_change_preserves_client_checksum(
         self, mock_requests, mock_subprocess
     ):
         mock_requests.get.side_effect = [
@@ -1605,8 +1692,7 @@ class TestZeroTier(BaseTestVpn, TestZeroTierVpnMixin, TestCase):
         device, vpn, template = self._create_zerotier_vpn_template()
         config = device.config
         pk = vpn.pk.hex
-        # Set up a device config that references the VPN name context variable
-        # so the checksum depends on Vpn.name
+        # Reference the network name so the checksum depends on it
         config.config = {
             "files": [
                 {
@@ -1617,6 +1703,7 @@ class TestZeroTier(BaseTestVpn, TestZeroTierVpnMixin, TestCase):
             ]
         }
         config.save()
+        config.set_status_applied()
         old_checksum_db = config.checksum_db
         with mock.patch(
             "openwisp_controller.config.tasks"
@@ -1625,17 +1712,15 @@ class TestZeroTier(BaseTestVpn, TestZeroTierVpnMixin, TestCase):
             with self.captureOnCommitCallbacks(execute=True):
                 vpn.name = "updated-zerotier-vpn"
                 vpn.save()
-                mocked_delay.assert_not_called()
-            mocked_delay.assert_called_once_with(vpn.id)
+            mocked_delay.assert_not_called()
 
-        # Trigger the actual cache invalidation to verify checksum changes
+        # Recompute the checksum to verify that it does not depend on Vpn.name
         invalidate_vpn_server_devices_cache_change(vpn.pk)
         config.refresh_from_db()
-        # Invalidate cached backend_instance so checksum recomputes fresh
         config._invalidate_backend_instance_cache()
-        self.assertNotEqual(config.checksum_db, old_checksum_db)
+        self.assertEqual(config.checksum_db, old_checksum_db)
         self.assertEqual(config.checksum_db, config.checksum)
-        self.assertEqual(config.status, "modified")
+        self.assertEqual(config.status, "applied")
 
 
 class TestZeroTierTransaction(
