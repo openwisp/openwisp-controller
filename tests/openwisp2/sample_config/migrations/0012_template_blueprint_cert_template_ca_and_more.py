@@ -5,6 +5,7 @@ import uuid
 import django.db.models.deletion
 import django.utils.timezone
 import model_utils.fields
+from django.conf import settings
 from django.db import migrations, models
 
 import openwisp_controller.config.base.template
@@ -15,6 +16,7 @@ class Migration(migrations.Migration):
     dependencies = [
         ("sample_config", "0011_whoisinfo_unreferenced_since"),
         ("sample_pki", "0004_alter_ca_extensions_alter_ca_key_length_and_more"),
+        migrations.swappable_dependency(settings.CONFIG_DEVICECERTIFICATE_MODEL),
     ]
 
     operations = [
@@ -148,7 +150,7 @@ class Migration(migrations.Migration):
             field=models.ManyToManyField(
                 blank=True,
                 related_name="config_device_certificates",
-                through="sample_config.DeviceCert",
+                through=settings.CONFIG_DEVICECERTIFICATE_MODEL,
                 to="sample_config.template",
                 verbose_name="device certificates",
             ),

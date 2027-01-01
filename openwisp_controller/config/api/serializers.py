@@ -381,10 +381,12 @@ class DeviceDetailSerializer(WHOISMixin, DeviceConfigSerializer):
                     raw_data=raw_data_for_signal_handlers,
                 )
 
+            instance = super().update(instance, validated_data)
+
             if config_data:
                 self._update_config(instance, config_data)
 
-            return super().update(instance, validated_data)
+            return instance
 
 
 class FilterGroupTemplates(FilterTemplatesByOrganization):

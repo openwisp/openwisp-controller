@@ -96,6 +96,35 @@ class TestDevice(
         c.refresh_from_db()
         self.assertEqual(c.status, "modified")
 
+    def test_mac_address_change_updates_status_only_when_checksum_changes(self):
+        with self.subTest("Checksum does not use MAC address"):
+            config = self._create_config(device=self._create_device(), status="applied")
+            config.device.mac_address = "AA:BB:CC:DD:EE:FF"
+            config.device.full_clean()
+            config.device.save()
+            config.refresh_from_db()
+            self.assertEqual(config.status, "applied")
+
+        with self.subTest("Checksum uses MAC address"):
+            config = self._create_config(
+                device=self._create_device(name="mac-template-device"),
+                status="applied",
+                config={
+                    "files": [
+                        {
+                            "path": "/etc/mac",
+                            "mode": "0644",
+                            "contents": "{{ mac_address }}",
+                        }
+                    ]
+                },
+            )
+            config.device.mac_address = "AA:BB:CC:DD:EE:01"
+            config.device.full_clean()
+            config.device.save()
+            config.refresh_from_db()
+            self.assertEqual(config.status, "modified")
+
     def test_key_validator(self):
         d = Device(
             organization=self._get_org(),

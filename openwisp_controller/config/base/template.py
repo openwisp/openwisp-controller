@@ -22,7 +22,7 @@ from ..tasks import (
     auto_add_template_to_existing_configs,
     update_template_related_config_status,
 )
-from .base import BaseConfig
+from .base import BaseConfig, normalize_save_args
 
 logger = logging.getLogger(__name__)
 
@@ -197,6 +197,8 @@ class AbstractTemplate(ShareableOrgMixinUniqueName, BaseConfig):
                 setattr(self, f"_initial_{field}", getattr(self, field))
 
     def save(self, *args, **kwargs):
+        kwargs = normalize_save_args(args, kwargs)
+        args = ()
         update_fields = self._get_update_fields(args, kwargs, expand=True)
         if self._requires_protected_field_lock(update_fields):
             with transaction.atomic():

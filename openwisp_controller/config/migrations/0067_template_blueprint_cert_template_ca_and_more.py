@@ -19,6 +19,7 @@ class Migration(migrations.Migration):
         migrations.swappable_dependency(settings.CONFIG_TEMPLATE_MODEL),
         migrations.swappable_dependency(settings.DJANGO_X509_CA_MODEL),
         migrations.swappable_dependency(settings.DJANGO_X509_CERT_MODEL),
+        migrations.swappable_dependency(settings.CONFIG_DEVICECERTIFICATE_MODEL),
     ]
 
     operations = [
@@ -152,7 +153,7 @@ class Migration(migrations.Migration):
             field=models.ManyToManyField(
                 blank=True,
                 related_name="config_device_certificates",
-                through="config.DeviceCertificate",
+                through=settings.CONFIG_DEVICECERTIFICATE_MODEL,
                 to=settings.CONFIG_TEMPLATE_MODEL,
                 verbose_name="device certificates",
             ),

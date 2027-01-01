@@ -1728,6 +1728,40 @@ class TestConfigApi(
             generated_cert.refresh_from_db()
             self.assertTrue(generated_cert.revoked)
 
+    @patch.object(app_settings, "REGENERATE_CERTS_ON_HARDWARE_CHANGE", False)
+    def test_device_identity_applied_before_certificate_generation(self):
+        org = self._get_org()
+        ca = self._create_ca(organization=org)
+        cert_template = self._create_template(
+            name="Identity Cert", type="cert", ca=ca, organization=org, config={}
+        )
+        device = self._create_device(
+            organization=org, name="old-device", mac_address="00:11:22:33:44:55"
+        )
+        self._create_config(device=device)
+        path = reverse("config_api:device_detail", args=[device.pk])
+        new_name = "new-device"
+        new_mac = "AA:BB:CC:DD:EE:FF"
+        data = {
+            "name": new_name,
+            "mac_address": new_mac,
+            "config": {"templates": [str(cert_template.pk)]},
+        }
+        response = self.client.patch(path, data, content_type="application/json")
+        self.assertEqual(response.status_code, 200, response.data)
+        device.refresh_from_db()
+        self.assertEqual(device.name, new_name)
+        self.assertEqual(device.mac_address, new_mac)
+        cert = device.config.device_certificate_relations.get(
+            template=cert_template
+        ).cert
+        self.assertIn(new_name, cert.common_name)
+        self.assertIn(new_mac, cert.common_name)
+        mac_extension = next(
+            ext for ext in cert.extensions if ext.get("oid") == "1.3.6.1.4.1.65901.1"
+        )
+        self.assertIn(new_mac, mac_extension["value"])
+
     def test_device_api_cert_template_generation_error(self):
         org = self._get_org()
         ca = self._create_ca(organization=org)

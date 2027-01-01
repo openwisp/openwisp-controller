@@ -20,7 +20,7 @@ from ..signals import (
 )
 from ..validators import device_name_validator, mac_address_validator
 from ..whois.service import WHOISService
-from .base import BaseModel
+from .base import BaseModel, normalize_save_args
 
 
 class AbstractDevice(OrgMixin, BaseModel):
@@ -290,6 +290,8 @@ class AbstractDevice(OrgMixin, BaseModel):
         self._validate_org_device_limit()
 
     def save(self, *args, **kwargs):
+        kwargs = normalize_save_args(args, kwargs)
+        args = ()
         if not self.key:
             try:
                 shared_secret = self.organization.config_settings.shared_secret
@@ -384,7 +386,7 @@ class AbstractDevice(OrgMixin, BaseModel):
         field_saved = update_fields is None or "mac_address" in update_fields
         if field_saved and self._initial_mac_address != self.mac_address:
             if self._has_config():
-                self.config.set_status_modified()
+                self.config.update_status_if_checksum_changed()
 
         if field_saved:
             self._initial_mac_address = self.mac_address
