@@ -1207,7 +1207,10 @@ class TestAdmin(
         cert.full_clean.side_effect = ValidationError("invalid generated certificate")
         with patch.object(DeviceCertificate, "_build_cert", return_value=cert):
             response = self.client.post(path, params)
-        self.assertContains(response, "errors field-templates")
+        self.assertRegex(
+            response.content.decode(),
+            r'class="(?=[^"]*\berrors\b)(?=[^"]*\bfield-templates\b)[^"]*"',
+        )
         self.assertContains(response, "invalid generated certificate")
         self.assertFalse(config.templates.filter(pk=template.pk).exists())
         self.assertFalse(config.device_certificate_relations.exists())
