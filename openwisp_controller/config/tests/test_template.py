@@ -21,6 +21,7 @@ from .utils import CreateConfigTemplateMixin, TestVpnX509Mixin
 
 Config = load_model("config", "Config")
 Device = load_model("config", "Device")
+OrganizationConfigSettings = load_model("config", "OrganizationConfigSettings")
 Template = load_model("config", "Template")
 Vpn = load_model("config", "Vpn")
 Ca = load_model("django_x509", "Ca")
@@ -101,6 +102,390 @@ class TestTemplate(CreateConfigTemplateMixin, TestVpnX509Mixin, TestCase):
         # ensure OpenWISP device has only the default OpenWISP backend
         self.assertEqual(c2.templates.count(), 1)
         self.assertEqual(c2.templates.first().id, t2.id)
+
+    def test_default_templates_conflict(self):
+        """
+        Default templates which are valid on their own but generate an
+        invalid configuration once merged must be rejected (issue #212).
+        """
+        conflicting = {"custom_section": ["b"]}
+        self._create_template(
+            name="default-1", default=True, config={"custom_section": {"a": 1}}
+        )
+
+        with self.subTest("conflicting default template is rejected"):
+            with self.assertRaises(ValidationError) as context:
+                self._create_template(
+                    name="default-2", default=True, config=conflicting
+                )
+            message = context.exception.messages[0]
+            self.assertIn("(default-1)", message)
+            self.assertIn(
+                "invalid configuration: Incompatible type for 'custom_section'",
+                message,
+            )
+            self.assertFalse(Template.objects.filter(name="default-2").exists())
+
+        with self.subTest("flagging an existing template as default is rejected"):
+            template = self._create_template(name="not-default", config=conflicting)
+            template.default = True
+            with self.assertRaises(ValidationError):
+                template.full_clean()
+
+        with self.subTest("required implies default, hence it is validated too"):
+            with self.assertRaises(ValidationError):
+                self._create_template(
+                    name="required", required=True, config=conflicting
+                )
+
+        with self.subTest("compatible default template is accepted"):
+            self._create_template(
+                name="default-3", default=True, config={"custom_section": {"c": 2}}
+            )
+
+        with self.subTest("default template of another backend is accepted"):
+            self._create_template(
+                name="default-openwisp",
+                backend="netjsonconfig.OpenWisp",
+                default=True,
+                config=conflicting,
+            )
+
+    def test_default_templates_conflict_variables(self):
+        # variables must be resolved as they are when each template is
+        # validated alone, otherwise valid templates would be rejected
+        self._create_template(name="default-1", default=True)
+        self._create_template(
+            name="default-2",
+            default=True,
+            default_values={"lan_ip": "192.168.1.1"},
+            config={
+                "interfaces": [
+                    {
+                        "name": "lan",
+                        "type": "ethernet",
+                        "addresses": [
+                            {
+                                "proto": "static",
+                                "family": "ipv4",
+                                "address": "{{ lan_ip }}",
+                                "mask": 24,
+                            }
+                        ],
+                    }
+                ]
+            },
+        )
+
+    def test_default_templates_conflict_device_variables(self):
+        def _create(name, default_name, interface=None, **kwargs):
+            config = {"general": {"timezone": "UTC"}}
+            if interface:
+                config = {
+                    "interfaces": [{"name": interface, "type": "ethernet", **kwargs}]
+                }
+            return self._create_template(
+                name=name,
+                default=True,
+                default_values={"name": default_name},
+                config=config,
+            )
+
+        with self.subTest("default value of a template not using the variable"):
+            # the name of the device always wins over the default values
+            _create("default-1", "lan", "{{ name }}")
+            _create("default-2", "longer-than-15-characters")
+            Template.objects.all().delete()
+
+        with self.subTest("conflict on the same variable with different defaults"):
+            # devices merge the templates before evaluating the variables
+            _create("default-1", "lan", "{{ name }}", custom=[])
+            with self.assertRaises(ValidationError) as context:
+                _create("default-2", "wan", "{{ name }}", custom={})
+            self.assertIn(
+                "Incompatible type for 'custom'", context.exception.messages[0]
+            )
+            Template.objects.all().delete()
+
+        with self.subTest("default value equal to a literal is not a conflict"):
+            _create("default-1", "lan", "{{ name }}", custom=[])
+            _create("default-2", "wan", "lan", custom={})
+            Template.objects.all().delete()
+
+        with self.subTest("variable padded with tabs"):
+            _create("default-1", "lan", "{{\tname\t}}")
+            _create("default-2", "longer-than-15-characters")
+            Template.objects.all().delete()
+
+        with self.subTest("variable used by both with different defaults"):
+            _create("default-1", "lan", "{{ name }}")
+            template = _create("default-2", "longer-than-15-characters")
+            template.config = {"general": {"description": "{{ name }}"}}
+            template.full_clean()
+
+        with self.subTest("templates using different device variables"):
+            Template.objects.all().delete()
+            _create("default-1", "lan", "{{ name }}")
+            self._create_template(
+                name="default-2",
+                default=True,
+                default_values={"mac_address": "00:11:22:33:44:55"},
+                config={
+                    "interfaces": [
+                        {
+                            "name": "wan",
+                            "type": "ethernet",
+                            "mac": "{{ mac_address }}",
+                        }
+                    ]
+                },
+            )
+
+        with self.subTest("hardware_id is supplied by the device only if enabled"):
+            Template.objects.all().delete()
+            options = dict(default=True, config={"general": {"timezone": "UTC"}})
+            self._create_template(
+                name="default-1",
+                default=True,
+                default_values={"hardware_id": "lan"},
+                config={
+                    "interfaces": [{"name": "{{ hardware_id }}", "type": "ethernet"}]
+                },
+            )
+            template = Template(
+                name="default-2",
+                backend="netjsonconfig.OpenWrt",
+                default_values={"hardware_id": "longer-than-15-characters"},
+                **options,
+            )
+            with mock.patch.object(app_settings, "HARDWARE_ID_ENABLED", False):
+                with self.assertRaises(ValidationError):
+                    template.full_clean()
+            with mock.patch.object(app_settings, "HARDWARE_ID_ENABLED", True):
+                template.full_clean()
+
+    def test_default_templates_conflict_vpn(self):
+        # VPN client templates use variables provided by the VPN server
+        self._create_template(name="default-1", default=True)
+        vpn = self._create_vpn()
+        options = dict(type="vpn", vpn=vpn, default=True, config={})
+        for auto_cert in (True, False):
+            with self.subTest(auto_cert=auto_cert):
+                template = self._create_template(
+                    name="vpn-client", auto_cert=auto_cert, **options
+                )
+                # devices can't have two client templates of the same VPN
+                with self.assertRaises(ValidationError) as context:
+                    self._create_template(name="vpn-client-2", **options)
+                message = context.exception.messages[0]
+                self.assertIn("(default-1, vpn-client)", message)
+                self.assertIn("related to the same VPN server", message)
+                template.delete()
+
+    def test_default_templates_conflict_vpn_shared_ca(self):
+        # client templates of two VPN servers sharing the same CA
+        # define the same CA file, which is fine on devices
+        ca = self._create_ca()
+        vpn1 = self._create_vpn(name="vpn1", host="vpn1.test.com", ca=ca)
+        vpn2 = self._create_vpn(name="vpn2", host="vpn2.test.com", ca=ca)
+        for vpn in (vpn1, vpn2):
+            self._create_template(
+                name=f"{vpn.name}-client",
+                type="vpn",
+                vpn=vpn,
+                default=True,
+                config={},
+            )
+
+    def test_default_templates_conflict_organizations(self):
+        """
+        Default templates of different organizations are never applied
+        to the same device, while shared default templates are applied
+        together with the default templates of every organization.
+        """
+        org1 = self._get_org()
+        org2 = self._create_org(name="org2", slug="org2")
+        conflicting = {"custom_section": ["b"]}
+        self._create_template(
+            name="org1-default",
+            organization=org1,
+            default=True,
+            config={"custom_section": {"a": 1}},
+        )
+
+        with self.subTest("same organization"):
+            with self.assertRaises(ValidationError):
+                self._create_template(
+                    name="org1-conflicting",
+                    organization=org1,
+                    default=True,
+                    config=conflicting,
+                )
+
+        with self.subTest("different organization"):
+            self._create_template(
+                name="org2-default", organization=org2, default=True, config=conflicting
+            )
+
+        with self.subTest("shared template compatible with each organization"):
+            # org1 and org2 default templates conflict with each other,
+            # but that must not prevent saving a compatible shared template
+            self._create_template(
+                name="shared-default", organization=None, default=True
+            )
+
+        with self.subTest("shared template conflicting with one organization"):
+            with self.assertRaises(ValidationError) as context:
+                self._create_template(
+                    name="shared-conflicting",
+                    organization=None,
+                    default=True,
+                    config={"custom_section": {"c": 1}},
+                )
+            self.assertIn("org2-default", context.exception.messages[0])
+
+        with self.subTest("conflicting shared templates"):
+            Template.objects.exclude(organization=None).delete()
+            self._create_template(
+                name="shared-1",
+                organization=None,
+                default=True,
+                config={"custom_section": {"a": 1}},
+            )
+            with self.assertRaises(ValidationError) as context:
+                self._create_template(
+                    name="shared-2",
+                    organization=None,
+                    default=True,
+                    config=conflicting,
+                )
+            self.assertIn("shared-1", context.exception.messages[0])
+
+    def test_default_templates_conflict_edit(self):
+        template = self._create_template(
+            name="default-1", default=True, config={"custom_section": {"a": 1}}
+        )
+
+        with self.subTest("not compared with its own stored version"):
+            template.config = {"custom_section": ["b"]}
+            template.full_clean()
+            template.save()
+
+        with self.subTest("edit conflicting with another default template"):
+            self._create_template(
+                name="default-2", default=True, config={"custom_section": ["c"]}
+            )
+            template.config = {"custom_section": {"a": 1}}
+            with self.assertRaises(ValidationError) as context:
+                template.full_clean()
+            self.assertIn("(default-2)", context.exception.messages[0])
+
+    def test_default_templates_conflict_schema(self):
+        # the templates can be merged, but the variable overridden by
+        # the second one makes the result invalid according to the schema
+        self._create_template(
+            name="default-1",
+            default=True,
+            default_values={"ifname": "lan"},
+            config={"interfaces": [{"name": "{{ ifname }}", "type": "ethernet"}]},
+        )
+        with self.assertRaises(ValidationError) as context:
+            self._create_template(
+                name="default-2",
+                default=True,
+                default_values={"ifname": "longer-than-15-characters"},
+                config={"general": {"timezone": "UTC"}},
+            )
+        message = context.exception.messages[0]
+        self.assertIn("(default-1)", message)
+        self.assertIn("Invalid configuration triggered by", message)
+
+    def test_default_templates_conflict_organization_variables(self):
+        # organization variables override the default values on devices
+        org = self._get_org()
+        org_settings = OrganizationConfigSettings.objects.create(
+            organization=org, context={"ifname": "lan"}
+        )
+        self._create_template(
+            name="default-1",
+            organization=org,
+            default=True,
+            default_values={"ifname": "lan"},
+            config={"interfaces": [{"name": "{{ ifname }}", "type": "ethernet"}]},
+        )
+        options = dict(
+            default=True,
+            default_values={"ifname": "longer-than-15-characters"},
+            config={"general": {"description": "{{ ifname }}"}},
+        )
+        for organization in (org, None):
+            with self.subTest("valid", organization=organization):
+                self._create_template(
+                    name="default-2", organization=organization, **options
+                ).delete()
+        org_settings.context = {}
+        org_settings.save()
+        for organization in (org, None):
+            with self.subTest("invalid", organization=organization):
+                with self.assertRaises(ValidationError):
+                    self._create_template(
+                        name="default-2", organization=organization, **options
+                    )
+
+    def test_default_templates_conflict_organization_hardware_id(self):
+        org = self._get_org()
+        OrganizationConfigSettings.objects.create(
+            organization=org, context={"hardware_id": "longer-than-15-characters"}
+        )
+        self._create_template(
+            name="default-1",
+            organization=org,
+            default=True,
+            default_values={"hardware_id": "lan"},
+            config={"interfaces": [{"name": "{{ hardware_id }}", "type": "ethernet"}]},
+        )
+        template = self._create_template(name="default-2", organization=org)
+        template.default = True
+
+        with self.subTest("the value of the device is used if enabled"):
+            with mock.patch.object(app_settings, "HARDWARE_ID_ENABLED", True):
+                template.full_clean()
+
+        with self.subTest("the value of the organization is used if disabled"):
+            with mock.patch.object(app_settings, "HARDWARE_ID_ENABLED", False):
+                with self.assertRaises(ValidationError):
+                    template.full_clean()
+
+    def test_default_templates_conflict_missing_name(self):
+        self._create_template(name="default-1", default=True)
+        template = Template(
+            name=None,
+            backend="netjsonconfig.OpenWrt",
+            default=True,
+            config={"general": {"timezone": "UTC"}},
+        )
+        with self.assertRaises(ValidationError) as context:
+            template.full_clean()
+        self.assertEqual(list(context.exception.message_dict), ["name"])
+
+    def test_default_templates_conflict_queries(self):
+        vpn = self._create_vpn()
+        shared = self._create_template(name="shared", organization=None, default=True)
+        for index in range(3):
+            org = self._create_org(name=f"org-{index}", slug=f"org-{index}")
+            OrganizationConfigSettings.objects.create(organization=org)
+            self._create_template(name="default", organization=org, default=True)
+            self._create_template(
+                name="vpn-client",
+                organization=org,
+                type="vpn",
+                vpn=vpn,
+                default=True,
+                config={},
+            )
+        # one for shared templates, one for the templates of all organizations
+        with self.assertNumQueries(2):
+            shared._validate_default_combinations()
 
     def test_vpn_missing(self):
         try:

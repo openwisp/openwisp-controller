@@ -2,8 +2,10 @@ import json
 import logging
 from collections import OrderedDict
 from copy import copy
+from itertools import groupby
+from operator import attrgetter
 
-from django.core.exceptions import ObjectDoesNotExist, ValidationError
+from django.core.exceptions import NON_FIELD_ERRORS, ObjectDoesNotExist, ValidationError
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import models, transaction
 from django.db.models import JSONField
@@ -13,11 +15,13 @@ from swapper import get_model_name, load_model
 from taggit.managers import TaggableManager
 
 from ...base import ShareableOrgMixinUniqueName
+from .. import settings as app_settings
 from ..settings import DEFAULT_AUTO_CERT
 from ..tasks import (
     auto_add_template_to_existing_configs,
     update_template_related_config_status,
 )
+from ..utils import get_default_templates_queryset
 from .base import BaseConfig
 
 logger = logging.getLogger(__name__)
@@ -245,6 +249,132 @@ class AbstractTemplate(ShareableOrgMixinUniqueName, BaseConfig):
         super().clean(*args, **kwargs)
         if not self.config:
             raise ValidationError(_("The configuration field cannot be empty."))
+
+    def full_clean(self, exclude=None, *args, **kwargs):
+        super().full_clean(exclude, *args, **kwargs)
+        # Forms exclude the fields they reject: in that case an empty
+        # organization doesn't mean shared, and going on would disclose
+        # the templates of other organizations in the error message.
+        if not self.organization_id and "organization" in (exclude or []):
+            return
+        self._validate_default_combinations()
+
+    def get_default_combinations(self):
+        """
+        Yields the groups of default templates which end up on the same
+        devices as this one: one per organization for shared templates.
+        May be overridden to implement different rules.
+        """
+        # the related objects are needed to get the variables
+        queryset = (
+            self.__class__.objects.filter(default=True, backend=self.backend)
+            .exclude(pk=self.pk)
+            .select_related(
+                "vpn__ca",
+                "vpn__ip",
+                "vpn__subnet",
+                "organization__config_settings",
+            )
+        )
+        if self.organization_id:
+            yield get_default_templates_queryset(
+                self.organization_id, queryset=queryset
+            )
+            return
+        shared = list(queryset.filter(organization=None))
+        yield shared
+        # grouped in python to avoid one query per organization
+        org_templates = queryset.exclude(organization=None).order_by("organization_id")
+        for _org_id, templates in groupby(
+            org_templates.iterator(), key=attrgetter("organization_id")
+        ):
+            yield [*shared, *templates]
+
+    def _validate_default_combinations(self):
+        """
+        Default templates which can't be merged would make
+        auto-registration fail, so they are rejected here.
+        """
+        # forms may exclude the name from validation when it's missing
+        if not self.default or not self.backend or not self.name:
+            return
+        Config = load_model("config", "Config")
+        device_variables = Config._get_device_variables()
+        for combination in self.get_default_combinations():
+            templates = list(combination)
+            if not templates:
+                continue
+            # order in which new devices get these templates
+            templates = sorted(
+                templates + [self], key=lambda t: (not t.required, t.name)
+            )
+            context = {}
+            device_contexts = []
+            for template in templates:
+                template_context = template.get_context()
+                device_context = {
+                    key: template_context.pop(key)
+                    for key in device_variables
+                    if key in template_context
+                }
+                if device_context and device_context not in device_contexts:
+                    device_contexts.append(device_context)
+                context.update(template_context)
+            organization = next(
+                (t.organization for t in templates if t.organization_id), None
+            )
+            organization_context = {}
+            if hasattr(organization, "config_settings"):
+                organization_context = organization.config_settings.get_context()
+                # the only device variable which organizations can't override
+                if app_settings.HARDWARE_ID_ENABLED:
+                    organization_context.pop("hardware_id", None)
+            try:
+                Config._validate_unique_vpns(t for t in templates if t.type == "vpn")
+                self._validate_merged_templates(
+                    templates, context, device_contexts, organization_context
+                )
+            except (ValidationError, NetjsonconfigValidationError) as e:
+                names = ", ".join(t.name for t in templates if t is not self)
+                message = e.messages[0] if isinstance(e, ValidationError) else e.message
+                # not bound to the config field: the JSON editor hides
+                # its row in the admin, so the error wouldn't be visible
+                message = _(
+                    "Merging this template with the other default "
+                    "templates ({templates}) results in an invalid "
+                    "configuration: {error}"
+                ).format(templates=names, error=message)
+                raise ValidationError({NON_FIELD_ERRORS: [message]})
+
+    def _validate_merged_templates(
+        self, templates, context, device_contexts, organization_context
+    ):
+        """
+        The real values of the variables supplied by the device are not
+        known here, hence the templates are rejected only if the result
+        is invalid with each one of the default values available.
+        Organization variables have precedence, as on devices.
+        """
+        device_defaults = {}
+        for device_context in device_contexts:
+            device_defaults.update(device_context)
+        candidates = [{**device_defaults, **item} for item in device_contexts]
+        error = None
+        for device_context in [*candidates, {}]:
+            backend = self.backend_class(
+                config={},
+                templates=[template.config for template in templates],
+                context={**context, **device_context, **organization_context},
+            )
+            # same as on devices, eg: VPN servers sharing the same CA
+            self._remove_duplicated_files(backend)
+            try:
+                self.clean_netjsonconfig_backend(backend)
+            except ValidationError as e:
+                error = error or e
+            else:
+                return
+        raise error
 
     def get_context(self, system=False):
         context = {}

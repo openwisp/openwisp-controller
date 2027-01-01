@@ -703,6 +703,31 @@ class TestConfigApi(
         self.assertEqual(r.status_code, 201)
         self.assertEqual(r.data["organization"], None)
 
+    def test_default_template_conflict_no_org_disclosure(self):
+        self._create_template(
+            name="secret-template",
+            organization=self._create_org(name="org2", slug="org2"),
+            default=True,
+            config={"custom_section": {"a": 1}},
+        )
+        path = reverse("config_api:template_list")
+        data = self._template_data
+        data.update(default=True, config={"custom_section": ["b"]})
+
+        with self.subTest("superuser"):
+            response = self.client.post(path, data, content_type="application/json")
+            self.assertContains(response, "secret-template", status_code=400)
+
+        administrator = self._create_administrator(organizations=[self._get_org()])
+        self.client.force_login(administrator)
+        missing = {k: v for k, v in data.items() if k != "organization"}
+        for label, payload in (("empty", data), ("missing", missing)):
+            with self.subTest(f"administrator, {label} organization"):
+                response = self.client.post(
+                    path, payload, content_type="application/json"
+                )
+                self.assertNotContains(response, "secret-template", status_code=400)
+
     def test_template_create_vpn_with_type_as_generic(self):
         path = reverse("config_api:template_list")
         test_user = self._create_operator(organizations=[self._get_org()])
