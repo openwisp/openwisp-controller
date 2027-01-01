@@ -314,14 +314,11 @@ class AbstractVpn(
             "private_key",
             "network_id",
         ]
-        current = self._meta.model.objects.only("name", *attrs).get(pk=self.pk)
+        current = self._meta.model.objects.only(*attrs).get(pk=self.pk)
         for attr in attrs:
             if getattr(self, attr) != getattr(current, attr):
                 self._send_vpn_modified_after_save = True
                 break
-        if not self._send_vpn_modified_after_save and self._is_backend_type("zerotier"):
-            if self.name != current.name:
-                self._send_vpn_modified_after_save = True
 
     def _send_vpn_modified_signal(self):
         vpn_server_modified.send(sender=self.__class__, instance=self)
