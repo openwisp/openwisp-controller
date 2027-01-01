@@ -19,6 +19,24 @@ from .. import settings as app_settings
 
 logger = logging.getLogger(__name__)
 
+_SAVE_PARAMS = ("force_insert", "force_update", "using", "update_fields")
+
+
+def normalize_save_args(args, kwargs):
+    """Translate legacy positional Model.save() arguments to keywords."""
+    if not args:
+        return kwargs
+    if len(args) > len(_SAVE_PARAMS):
+        raise TypeError(
+            f"save() takes from 1 to {len(_SAVE_PARAMS) + 1} positional arguments "
+            f"but {len(args) + 1} were given"
+        )
+    for name, value in zip(_SAVE_PARAMS, args):
+        if name in kwargs:
+            raise TypeError(f"save() got multiple values for argument '{name}'")
+        kwargs[name] = value
+    return kwargs
+
 
 def get_cached_args_rewrite(instance):
     """

@@ -12,7 +12,7 @@ def recalculate_checksums(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("config", "0066_whoisinfo_cidr_index"),
+        ("config", "0067_template_blueprint_cert_template_ca_and_more"),
         dependency("config", "Config"),
     ]
 
