@@ -26,6 +26,7 @@ from openwisp_controller.connection.commands import (
 
 from ... import settings as module_settings
 from ...config.admin import DeviceAdmin
+from ...config.widgets import JsonSchemaWidget
 from ...tests import _get_updated_templates_settings
 from ...tests.utils import TestAdminMixin
 from ..admin import BatchCommandAdmin, BatchCommandDeviceAdminMixin
@@ -128,6 +129,18 @@ class TestConnectionAdmin(TestAdminMixin, CreateConnectionsMixin, TestCase):
             "admin/js/jquery.init.js",
             "connection/js/credentials.js",
             "connection/css/credentials.css",
+        ]
+        for expected in expected_list:
+            self.assertIn(expected, html)
+        for unexpected in ["advanced-mode", "tomorrow_night_bright"]:
+            self.assertNotIn(unexpected, html)
+
+    def test_advanced_mode_widget_media(self):
+        html = JsonSchemaWidget().media.render()
+        expected_list = [
+            "config/js/lib/advanced-mode.js",
+            "config/js/lib/tomorrow_night_bright.js",
+            "config/css/lib/advanced-mode.css",
         ]
         for expected in expected_list:
             self.assertIn(expected, html)

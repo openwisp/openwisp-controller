@@ -199,7 +199,7 @@
 
   var validateOnDefaultValuesChange = function (editor, advancedEditor) {
     window.isContextValid();
-    if (inFullScreenMode) {
+    if (inFullScreenMode && advancedEditor) {
       advancedEditor.validate();
     } else {
       editor.onChange();
@@ -274,13 +274,15 @@
     editor = new JSONEditor(document.getElementById(id), options);
     django._jsonEditors[id] = editor;
     // initialise advanced json editor here (disable schema validation in VPN admin)
-    advancedEditor = initAdvancedEditor(
-      field,
-      value,
-      options.schema,
-      $("#vpn_form").length === 1,
-    );
-    $advancedEl = $(advancedEditor.container);
+    if (container.find(".advanced-mode").length) {
+      advancedEditor = initAdvancedEditor(
+        field,
+        value,
+        options.schema,
+        $("#vpn_form").length === 1,
+      );
+    }
+    $advancedEl = $(advancedEditor?.container);
     getEditorValue = function () {
       return JSON.stringify(editor.getValue(), null, 4);
     };
@@ -318,7 +320,7 @@
         var contextValue = JSON.parse(contextField.val());
         contextField.val(JSON.stringify(removeUnchangedDefaultValues(contextValue)));
       }
-      if ($advancedEl.is(":hidden")) {
+      if (!advancedEditor || $advancedEl.is(":hidden")) {
         return;
       }
       // only submit the form if the json in the advanced editor is valid
