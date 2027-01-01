@@ -16,7 +16,7 @@ from django.utils.functional import cached_property
 from django.utils.text import slugify
 from django.utils.translation import gettext_lazy as _
 from django_x509.signals import x509_renewed
-from swapper import get_model_name
+from swapper import get_model_name, load_model
 
 from openwisp_utils.base import KeyField
 
@@ -313,6 +313,8 @@ class AbstractVpn(
             "public_key",
             "private_key",
             "network_id",
+            # the configuration uses the organization variables
+            "organization_id",
         ]
         current = self._meta.model.objects.only("name", *attrs).get(pk=self.pk)
         for attr in attrs:
@@ -356,6 +358,38 @@ class AbstractVpn(
         """Return VPNs whose server certificate is ``cert``."""
         vpn_model = cls
         return list(vpn_model.objects.filter(cert_id=cert.pk))
+
+    @classmethod
+    def _resolve_organization_config_settings_dependency(
+        cls, org_config_settings, **kwargs
+    ):
+        """Return VPNs of the organization whose variables changed."""
+        vpn_model = cls
+        return list(
+            vpn_model.objects.filter(
+                organization_id=org_config_settings.organization_id
+            )
+        )
+
+    @classmethod
+    def _resolve_organization_variables_dependency(cls, org_config_settings, **kwargs):
+        """
+        Return VPNs of the organization when settings
+        with variables are created or deleted.
+        """
+        # updates are handled by the dependency tracking ``context``
+        if kwargs.get("created") is False or not org_config_settings.context:
+            return []
+        return cls._resolve_organization_config_settings_dependency(org_config_settings)
+
+    @classmethod
+    def _handle_organization_settings_change(cls, vpn):
+        """
+        Same as ``handle_related_change``, unless the VPN was deleted
+        in the same transaction (e.g. together with its organization).
+        """
+        if cls.objects.filter(pk=vpn.pk).exists():
+            vpn.handle_related_change()
 
     @classmethod
     def get_cache_dependencies(cls):
@@ -402,6 +436,30 @@ class AbstractVpn(
                 name="x509_renewed",
                 resolve=cls._resolve_server_cert_dependency,
                 target="handle_related_change",
+            ),
+            # Organization variables feed into Vpn.get_context(); when they
+            # change, same cascade as above for the VPNs of the organization.
+            CacheDependency(
+                source="config.OrganizationConfigSettings",
+                signal="post_save",
+                track_fields=["context"],
+                resolve=cls._resolve_organization_config_settings_dependency,
+                target=cls._handle_organization_settings_change,
+            ),
+            # Same when settings with variables are created
+            # (track_fields only compares updates) or deleted.
+            CacheDependency(
+                source="config.OrganizationConfigSettings",
+                signal="post_save",
+                on_create=True,
+                resolve=cls._resolve_organization_variables_dependency,
+                target=cls._handle_organization_settings_change,
+            ),
+            CacheDependency(
+                source="config.OrganizationConfigSettings",
+                signal="post_delete",
+                resolve=cls._resolve_organization_variables_dependency,
+                target=cls._handle_organization_settings_change,
             ),
         ]
 
@@ -557,8 +615,35 @@ class AbstractVpn(
             c["node_id"] = self.node_id
         if self.network_id:
             c["network_id"] = self.network_id
-        c.update(sorted(super().get_context().items()))
+        # global variables, overridden by the organization variables;
+        # organization variables do not replace the values generated above
+        context = super().get_context()
+        context.update(
+            {
+                key: value
+                for key, value in self._get_organization_context().items()
+                if key not in c
+            }
+        )
+        c.update(sorted(context.items()))
         return c
+
+    def _get_organization_context(self):
+        """
+        Returns the configuration variables of the organization
+        of the VPN server, shared VPN servers have none.
+        """
+        if not self.organization_id:
+            return {}
+        org_config_settings_model = load_model("config", "OrganizationConfigSettings")
+        config_settings = (
+            org_config_settings_model.objects.only("context")
+            .filter(organization_id=self.organization_id)
+            .first()
+        )
+        if not config_settings:
+            return {}
+        return config_settings.get_context()
 
     def get_vpn_server_context(self):
         context = {}
