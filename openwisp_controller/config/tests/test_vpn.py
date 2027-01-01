@@ -468,15 +468,45 @@ class TestVpn(BaseTestVpn, TestCase):
             mocked_handler.assert_called_once_with(vpn)
 
         with self.subTest("VPN servers deleted in the same transaction are skipped"):
-            org_settings = OrganizationConfigSettings.objects.create(
-                organization=org, context={"vpn_dev": "tap7"}
-            )
             mocked_handler.reset_mock()
             with self.captureOnCommitCallbacks(execute=True):
-                # as when the organization is deleted
+                org_settings = OrganizationConfigSettings.objects.create(
+                    organization=org, context={"vpn_dev": "tap7"}
+                )
+                org_settings.context = {"vpn_dev": "tap8"}
+                org_settings.save()
                 org_settings.delete()
                 vpn.delete()
             mocked_handler.assert_not_called()
+
+    @mock.patch.dict(app_settings.CONTEXT, {"vpn_dev": "tap0"})
+    def test_organization_change_invalidates_vpn_cache(self):
+        org = self._get_org()
+        OrganizationConfigSettings.objects.create(
+            organization=org, context={"vpn_dev": "tap7"}
+        )
+        # shared VPN servers use the global variables
+        vpn = self._create_vpn(name="shared")
+        vpn = Vpn.objects.get(pk=vpn.pk)
+        vpn.config["openvpn"][0]["dev"] = "{{ vpn_dev }}"
+        vpn.full_clean()
+        vpn.save()
+        vpn = Vpn.objects.get(pk=vpn.pk)
+        initial_checksum = vpn.get_cached_checksum()
+        vpn.organization = org
+        vpn.full_clean()
+        vpn.save()
+        vpn = Vpn.objects.get(pk=vpn.pk)
+        self.assertNotEqual(
+            vpn.get_cached_checksum(),
+            initial_checksum,
+            "VPN checksum not invalidated after the organization changed",
+        )
+        self.assertIn(
+            "dev tap7",
+            vpn.backend_instance.render(),
+            "organization variables not used after the organization changed",
+        )
 
     def test_key_validator(self):
         v = self._create_vpn()

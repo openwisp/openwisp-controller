@@ -313,6 +313,8 @@ class AbstractVpn(
             "public_key",
             "private_key",
             "network_id",
+            # the configuration uses the organization variables
+            "organization_id",
         ]
         current = self._meta.model.objects.only("name", *attrs).get(pk=self.pk)
         for attr in attrs:
@@ -381,7 +383,7 @@ class AbstractVpn(
         return cls._resolve_organization_config_settings_dependency(org_config_settings)
 
     @classmethod
-    def _handle_related_deletion(cls, vpn):
+    def _handle_organization_settings_change(cls, vpn):
         """
         Same as ``handle_related_change``, unless the VPN was deleted
         in the same transaction (e.g. together with its organization).
@@ -442,7 +444,7 @@ class AbstractVpn(
                 signal="post_save",
                 track_fields=["context"],
                 resolve=cls._resolve_organization_config_settings_dependency,
-                target="handle_related_change",
+                target=cls._handle_organization_settings_change,
             ),
             # Same when settings with variables are created
             # (track_fields only compares updates) or deleted.
@@ -451,13 +453,13 @@ class AbstractVpn(
                 signal="post_save",
                 on_create=True,
                 resolve=cls._resolve_organization_variables_dependency,
-                target="handle_related_change",
+                target=cls._handle_organization_settings_change,
             ),
             CacheDependency(
                 source="config.OrganizationConfigSettings",
                 signal="post_delete",
                 resolve=cls._resolve_organization_variables_dependency,
-                target=cls._handle_related_deletion,
+                target=cls._handle_organization_settings_change,
             ),
         ]
 
