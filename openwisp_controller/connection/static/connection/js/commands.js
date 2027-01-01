@@ -95,9 +95,25 @@ function initCommandDropdown($) {
     $(widgetElement).insertBefore($(".object-tools li+li")[0]);
   });
 
-  // Only show "Send command" button when a device has credentials present
+  // Only show "Send command" button when a device has a saved, enabled
+  // connection: unsaved edits are not used when the command is submitted,
+  // so the server would reject the command
+  function hasEnabledConnection() {
+    return (
+      $(".dynamic-deviceconnection_set.has_original")
+        .not(".empty-form")
+        .filter(function () {
+          const checkbox = $(this).find("input[name$='-enabled']");
+          // Read-only rows render the saved value as an icon
+          return checkbox.length
+            ? checkbox.attr("data-saved-enabled") === "true"
+            : $(this).find(".field-enabled img[alt='True']").length > 0;
+        }).length > 0
+    );
+  }
+
   $(function () {
-    if ($(".dynamic-deviceconnection_set").length === 0) {
+    if (!hasEnabledConnection()) {
       $("#send-command").parent().addClass("ow-hide");
     }
   });
@@ -260,7 +276,7 @@ function initCommandOverlay($) {
   $(function () {
     let elements = `
             <p class="errornote ow-command-overlay-errornote ow-hide" id="ow-command-overlay-validation-error">Please correct the errors below.</p>
-            <p class="errornote ow-command-overlay-errornote ow-hide" id="ow-command-overlay-request-error">An error encountered, please try sometime later.</p>
+            <p class="errornote ow-command-overlay-errornote ow-hide" id="ow-command-overlay-request-error" role="alert">An error encountered, please try sometime later.</p>
             <button id="ow-command-overlay-close"><img class="icon" src="${window.staticUrl}admin/img/icon-deletelink.svg"></button>`;
     $("#command_set-0 .form-row.field-input").prepend(elements);
   });
@@ -388,9 +404,16 @@ function initCommandOverlay($) {
         resetCommandForm();
         location.assign("#command_set-2-group");
       },
-      error: function () {
+      error: function (xhr) {
+        // A rejected command does not reload the page, so clear the overlay
+        $("#loading-overlay").fadeOut(250);
         $("#ow-command-overlay-validation-error").addClass("ow-hide");
-        $("#ow-command-overlay-request-error").removeClass("ow-hide");
+        $("#ow-command-overlay-request-error")
+          .text(getRequestErrorMessage(xhr))
+          .removeClass("ow-hide");
+        // Commands without input never open the overlay holding the error
+        $("#command_set-group").css("display", "block");
+        $("html").css("overflow-y", "hidden");
       },
     });
   });
@@ -439,6 +462,20 @@ function initCommandOverlay($) {
     $("html").css("overflow-y", "");
     // After closing the overlay, change focus to dropdown button
     $("#send-command").focus();
+  }
+
+  function getRequestErrorMessage(xhr) {
+    let messages = [];
+    (function collect(value) {
+      if (typeof value === "string") {
+        messages.push(value);
+      } else if (value && typeof value === "object") {
+        Object.values(value).forEach(collect);
+      }
+    })(xhr.responseJSON);
+    return messages.length
+      ? messages.join(" ")
+      : gettext("An error encountered, please try sometime later.");
   }
 
   function resetCommandForm() {

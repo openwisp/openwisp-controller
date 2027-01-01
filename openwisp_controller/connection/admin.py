@@ -62,6 +62,18 @@ class CredentialsForm(forms.ModelForm):
         widgets = {"params": CredentialsSchemaWidget}
 
 
+class DeviceConnectionInlineForm(forms.ModelForm):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # A failed save re-renders the submitted checkbox value, so expose
+        # the saved one for the "Send Command" button (see commands.js)
+        enabled = self.fields.get("enabled")
+        if enabled and not self.instance._state.adding:
+            enabled.widget.attrs["data-saved-enabled"] = str(
+                self.instance.enabled
+            ).lower()
+
+
 class CommandForm(forms.ModelForm):
     class Meta:
         exclude = []
@@ -301,6 +313,7 @@ class DeviceConnectionInline(
     MultitenantAdminMixin, DeactivatedDeviceReadOnlyMixin, admin.StackedInline
 ):
     model = DeviceConnection
+    form = DeviceConnectionInlineForm
     verbose_name = _("Credentials")
     verbose_name_plural = verbose_name
     exclude = ["params", "created", "modified"]
