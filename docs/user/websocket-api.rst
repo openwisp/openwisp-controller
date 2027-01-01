@@ -65,7 +65,8 @@ Real-time Updates
 
 After the connection is established, the server pushes one message every
 time a command for the device is updated (for example when its status
-changes from ``in-progress`` to ``success`` or ``failed``):
+changes from ``in-progress`` to ``success``, ``failed`` or
+``unavailable``):
 
 .. code-block:: javascript
 
@@ -78,7 +79,8 @@ changes from ``in-progress`` to ``success`` or ``failed``):
             "type": "<string>",          // Command type display name (e.g. "Custom Command")
             "input": { /* ... */ },      // Command input (structure depends on type)
             "output": "<string>",        // Command output collected so far
-            "status": "<string>",        // "in-progress", "success" or "failed"
+            "status": "<string>",        // "in-progress", "success", "failed"
+                                         // or "unavailable"
             "created": "<datetime>",     // Creation timestamp (ISO 8601)
             "modified": "<datetime>"     // Last modification timestamp (ISO 8601)
         }
@@ -209,7 +211,9 @@ When the mass command itself changes, for example when it moves from
         "organization": "<uuid>",        // Organization, null when system wide
         "group": "<uuid>",               // Device group target, null when not used
         "location": "<uuid>",            // Location target, null when not used
-        "status": "<string>",            // "idle", "in-progress", "success" or "failed"
+        "status": "<string>",            // "idle", "in-progress", "success",
+                                         // "mostly-succeeded",
+                                         // "mostly-unsuccessful" or "failed"
         "created": "<string>",           // ISO 8601 timestamp
         "modified": "<string>",          // ISO 8601 timestamp
         "affected_devices": <integer>,   // Number of devices the command runs on
@@ -236,7 +240,8 @@ When the command of one device changes:
         "device_name": "<string>",       // Device name
         "connection": "<uuid>",          // Device connection used, may be null
         "batch_command": "<uuid>",       // Mass command this command belongs to
-        "status": "<string>",            // "in-progress", "success" or "failed"
+        "status": "<string>",            // "in-progress", "success", "failed"
+                                         // or "unavailable"
         "output": "<string>",            // Output preview: the last line of the
                                          // output, at most its last 100
                                          // characters, as in "batch_state"

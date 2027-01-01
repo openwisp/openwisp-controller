@@ -242,6 +242,9 @@ li.commands:not(.recent) {
 .command-status.failed {
   color: var(--error-fg);
 }
+.command-status.unavailable {
+  color: var(--ow-color-fg-dark);
+}
 .command-status.in-progress {
   color: var(--body-quiet-color);
 }

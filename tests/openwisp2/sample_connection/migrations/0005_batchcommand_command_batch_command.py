@@ -60,10 +60,12 @@ class Migration(migrations.Migration):
                             ("idle", "idle"),
                             ("in-progress", "in progress"),
                             ("success", "success"),
+                            ("mostly-succeeded", "completed (mostly succeeded)"),
+                            ("mostly-unsuccessful", "completed (mostly unsuccessful)"),
                             ("failed", "failed"),
                         ],
                         default="idle",
-                        max_length=12,
+                        max_length=20,
                     ),
                 ),
                 (

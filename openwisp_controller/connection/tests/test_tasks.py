@@ -186,6 +186,29 @@ class TestTasks(CreateConnectionsMixin, TestCase):
         self.assertEqual(command.status, "failed")
         self.assertEqual(command.output, "Internal system error: test error\n")
 
+    @mock.patch(_mock_execute)
+    def test_launch_command_finished(self, mocked_execute):
+        """A task delivered again leaves a finished command unchanged."""
+        dc = self._create_device_connection()
+        command = Command(
+            device=dc.device,
+            connection=dc,
+            type="custom",
+            input={"command": "echo test"},
+        )
+        command.full_clean()
+        command.save()
+        for status in ("success", "failed", "unavailable"):
+            with self.subTest(status):
+                Command.objects.filter(pk=command.pk).update(
+                    status=status, output=f"{status} output\n"
+                )
+                tasks.launch_command.delay(command.pk)
+                command.refresh_from_db()
+                self.assertEqual(command.status, status)
+                self.assertEqual(command.output, f"{status} output\n")
+        mocked_execute.assert_not_called()
+
     @capture_stderr()
     def test_launch_command_failure_cleans_change_password_input(self, stderr):
         dc = self._create_device_connection()

@@ -120,7 +120,17 @@ device, updated in real time, as shown in the GIF below:
   access credentials, are marked as *skipped* together with the reason.
 - The output column shows only the last line of the output, limited to 100
   characters.
-- If any device fails or is skipped, the mass command is marked as failed.
+- When all the commands have finished, the mass command shows one of the
+  following statuses. Skipped devices are not counted:
+
+  - *success*: all commands succeeded.
+  - *completed (mostly succeeded)*: at least half of the commands
+    succeeded, but at least one failed or was unavailable.
+  - *completed (mostly unsuccessful)*: most commands failed or were
+    unavailable, but at least one succeeded.
+  - *failed*: all commands failed or were unavailable, or all devices were
+    skipped.
+
 - Past mass commands are listed in *Network Operations* > *Mass commands*.
 - Commands sent by a mass command also appear in the **Recent Commands**
   of each device, with a link back to the mass command.

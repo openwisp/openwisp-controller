@@ -97,6 +97,15 @@
 .command-status.failed {
   color: var(--error-fg);
 }
+.command-status.unavailable {
+  color: var(--ow-color-fg-dark);
+}
+.command-status.mostly-succeeded {
+  color: #8bc34a;
+}
+.command-status.mostly-unsuccessful {
+  color: var(--ow-color-warning);
+}
 .command-status.in-progress {
   color: var(--body-quiet-color);
 }

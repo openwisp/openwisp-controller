@@ -783,7 +783,7 @@ HZAAAAgAhZz8ve4sK9Wbopq43Cu2kQDgX4NoA6W+FCmxCKf5AhYIzYQxIqyCazd7MrjCwS""",
             mocked_connect.assert_called_once()
         command.refresh_from_db()
         dc.refresh_from_db()
-        self.assertEqual(command.status, "failed")
+        self.assertEqual(command.status, "unavailable")
         self.assertFalse(dc.is_working)
         self.assertEqual(command.output, dc.failure_reason)
 
@@ -2098,7 +2098,7 @@ HZAAAAgAhZz8ve4sK9Wbopq43Cu2kQDgX4NoA6W+FCmxCKf5AhYIzYQxIqyCazd7MrjCwS""",
             batch.refresh_from_db()
             self.assertEqual(batch.status, "in-progress")
 
-        with self.subTest("some failed shows failed"):
+        with self.subTest("half succeeded shows mostly succeeded"):
             Command.objects.filter(batch_command=batch).update(status="success")
             device2 = self._create_device(
                 name="device2",
@@ -2123,7 +2123,7 @@ HZAAAAgAhZz8ve4sK9Wbopq43Cu2kQDgX4NoA6W+FCmxCKf5AhYIzYQxIqyCazd7MrjCwS""",
             )
             batch.calculate_and_update_status()
             batch.refresh_from_db()
-            self.assertEqual(batch.status, "failed")
+            self.assertEqual(batch.status, "mostly-succeeded")
 
         with self.subTest("all success shows success"):
             batch2 = self._create_batch_command(organization=org)
@@ -2139,7 +2139,7 @@ HZAAAAgAhZz8ve4sK9Wbopq43Cu2kQDgX4NoA6W+FCmxCKf5AhYIzYQxIqyCazd7MrjCwS""",
             batch2.refresh_from_db()
             self.assertEqual(batch2.status, "success")
 
-        with self.subTest("all success with skipped shows failed"):
+        with self.subTest("all success with skipped shows success"):
             batch3 = self._create_batch_command(organization=org)
             batch3.skipped_devices = {
                 str(device.pk): {"name": device.name, "error": "no credentials"}
@@ -2155,13 +2155,60 @@ HZAAAAgAhZz8ve4sK9Wbopq43Cu2kQDgX4NoA6W+FCmxCKf5AhYIzYQxIqyCazd7MrjCwS""",
             )
             batch3.calculate_and_update_status()
             batch3.refresh_from_db()
-            self.assertEqual(batch3.status, "failed")
+            self.assertEqual(batch3.status, "success")
 
         with self.subTest("no change shows no extra save"):
             initial_modified = batch2.modified
             batch2.calculate_and_update_status()
             batch2.refresh_from_db()
             self.assertEqual(batch2.modified, initial_modified)
+
+    def test_batch_command_status_by_success_rate(self):
+        org = self._get_org()
+        device = self._create_device(organization=org)
+        self._create_config(device=device)
+        dc = self._create_device_connection(device=device)
+
+        def get_status(*statuses, skipped=False):
+            batch = self._create_batch_command(organization=org)
+            if skipped:
+                batch.skipped_devices = {
+                    str(uuid4()): {"name": "skipped", "error": "no credentials"}
+                }
+                batch.save(update_fields=["skipped_devices"])
+            for status in statuses:
+                Command.objects.create(
+                    batch_command=batch,
+                    device=device,
+                    connection=dc,
+                    type=batch.type,
+                    input={"command": "echo test"},
+                    status=status,
+                )
+            batch.calculate_and_update_status()
+            batch.refresh_from_db()
+            return batch.status
+
+        with self.subTest("more than half succeeded"):
+            self.assertEqual(
+                get_status("success", "success", "unavailable"), "mostly-succeeded"
+            )
+
+        with self.subTest("fewer than half succeeded"):
+            self.assertEqual(
+                get_status("success", "failed", "unavailable"), "mostly-unsuccessful"
+            )
+
+        with self.subTest("none succeeded"):
+            self.assertEqual(get_status("failed", "unavailable"), "failed")
+
+        with self.subTest("skipped devices are not counted"):
+            self.assertEqual(
+                get_status("success", "failed", skipped=True), "mostly-succeeded"
+            )
+
+        with self.subTest("all devices skipped"):
+            self.assertEqual(get_status(skipped=True), "failed")
 
     def test_batch_command_status_rejects_a_stale_calculation(self):
         org = self._get_org()

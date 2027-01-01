@@ -454,6 +454,7 @@ class AbstractCommand(TimeStampedEditableModel):
         ("in-progress", _("in progress")),
         ("success", _("success")),
         ("failed", _("failed")),
+        ("unavailable", _("unavailable")),
     )
     device = models.ForeignKey(
         get_model_name("config", "Device"), on_delete=models.CASCADE
@@ -618,7 +619,7 @@ class AbstractCommand(TimeStampedEditableModel):
         on the connection status or exit codes
         it determines if the commands succeeded or not
         """
-        if self.status in ["failed", "success"]:
+        if self.status != "in-progress":
             raise RuntimeError(
                 "This command has already been executed, " "please create a new one."
             )
@@ -664,7 +665,7 @@ class AbstractCommand(TimeStampedEditableModel):
             # if output is None, the commands couldn't execute
             # because the system couldn't connect to the device
             if exit_code is None:
-                self.status = "failed"
+                self.status = "unavailable"
                 self.output = self.connection.failure_reason
             # one command failed
             elif exit_code != 0:
@@ -792,6 +793,8 @@ class AbstractBatchCommand(ValidateOrgMixin, TimeStampedEditableModel):
         ("idle", _("idle")),
         ("in-progress", _("in progress")),
         ("success", _("success")),
+        ("mostly-succeeded", _("completed (mostly succeeded)")),
+        ("mostly-unsuccessful", _("completed (mostly unsuccessful)")),
         ("failed", _("failed")),
     )
     # Mass commands targeting all devices in the system are valid and allowed.
@@ -803,7 +806,7 @@ class AbstractBatchCommand(ValidateOrgMixin, TimeStampedEditableModel):
         null=True,
     )
     status = models.CharField(
-        max_length=12, choices=STATUS_CHOICES, default=STATUS_CHOICES[0][0]
+        max_length=20, choices=STATUS_CHOICES, default=STATUS_CHOICES[0][0]
     )
     type = models.CharField(
         max_length=16,
@@ -1258,55 +1261,35 @@ class AbstractBatchCommand(ValidateOrgMixin, TimeStampedEditableModel):
 
     def _compute_status(self):
         stats = self.batch_commands.aggregate(
-            total_operations=models.Count("id"),
-            in_progress=models.Count(
-                models.Case(
-                    models.When(status="in-progress", then=1),
-                    output_field=models.IntegerField(),
-                )
-            ),
-            completed=models.Count(
-                models.Case(
-                    models.When(~models.Q(status="in-progress"), then=1),
-                    output_field=models.IntegerField(),
-                )
-            ),
-            successful=models.Count(
-                models.Case(
-                    models.When(status="success", then=1),
-                    output_field=models.IntegerField(),
-                )
-            ),
-            failed=models.Count(
-                models.Case(
-                    models.When(status="failed", then=1),
-                    output_field=models.IntegerField(),
-                )
-            ),
+            total=models.Count("id"),
+            in_progress=models.Count("id", filter=models.Q(status="in-progress")),
+            successful=models.Count("id", filter=models.Q(status="success")),
         )
-        if stats["total_operations"] == 0:
-            if self.skipped_devices:
-                return "failed"
-            return "idle"
-        if stats["in_progress"] > 0:
+        total = stats["total"]
+        if not total:
+            return "failed" if self.skipped_devices else "idle"
+        if stats["in_progress"]:
             return "in-progress"
-        if stats["failed"] > 0:
-            return "failed"
-        if stats["successful"] > 0 and stats["completed"] == stats["total_operations"]:
-            if self.skipped_devices:
-                return "failed"
+        successful = stats["successful"]
+        if successful == total:
             return "success"
-        return self.status
+        if not successful:
+            return "failed"
+        if successful * 2 >= total:
+            return "mostly-succeeded"
+        return "mostly-unsuccessful"
 
     @transaction.atomic
     def calculate_and_update_status(self):
         """
         Calculate batch status based on individual command statuses and update if
-        changed.
-        - No commands exist: status set to "idle".
-        - Commands still running: status set to "in-progress".
-        - Some commands failed: status set to "failed".
-        - All commands completed successfully: status set to "success".
+        changed. Skipped devices have no command, so they are not counted.
+        - No commands exist: "failed" if devices were skipped, else "idle".
+        - Commands still running: "in-progress".
+        - All commands succeeded: "success".
+        - At least half of the commands succeeded: "mostly-succeeded".
+        - Fewer than half, but at least one, succeeded: "mostly-unsuccessful".
+        - No command succeeded: "failed".
         - Status unchanged: no database write performed.
         """
         # A child can finish between the aggregate and the status update.

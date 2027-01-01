@@ -79,6 +79,8 @@ def launch_command(command_id):
     except Command.DoesNotExist as e:
         logger.warning(f'launch_command("{command_id}") failed: {e}')
         return
+    if command.status != "in-progress":
+        return
     try:
         command.execute()
     except SoftTimeLimitExceeded:

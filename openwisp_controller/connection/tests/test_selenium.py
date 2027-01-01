@@ -468,7 +468,10 @@ class BatchCommandAdminMixin(
         self.review_path = urlparse(self.web_driver.current_url).path
         self.wait_for_visibility(By.CSS_SELECTOR, ".command-summary", timeout=5)
 
-    def _wait_for_batch_result(self, label, status, count):
+    def _wait_for_batch_result(self, label, status, count, command_status=None):
+        command_statuses = command_status or status
+        if isinstance(command_statuses, str):
+            command_statuses = (command_statuses,)
         batch = BatchCommand.objects.get(label=label)
         self._wait_for_url(
             reverse(f"admin:{self.app_label}_batchcommand_change", args=[batch.pk]),
@@ -485,9 +488,10 @@ class BatchCommandAdminMixin(
             timeout=5,
         )
         WebDriverWait(self.web_driver, 5).until(
-            lambda driver: self._command_statuses() == [status] * count,
+            lambda driver: len(self._command_statuses()) == count
+            and set(self._command_statuses()) <= set(command_statuses),
             message=(
-                f'expected {count} command(s) with status "{status}",'
+                f"expected {count} command(s) with status in {command_statuses},"
                 f" got {self._command_statuses()}"
             ),
         )
@@ -662,7 +666,7 @@ class TestBatchCommandAdmin(BatchCommandAdminMixin, StaticLiveServerTestCase):
             self.assertNotIn("Command", summary)
             self.assertEqual(summary["Will run on"], "5 devices")
             self.find_element(by=By.ID, value="execute-button").click()
-            self._wait_for_batch_result("small-reboot", "failed", 5)
+            self._wait_for_batch_result("small-reboot", "failed", 5, "unavailable")
             command_type = self.find_element(
                 by=By.CSS_SELECTOR, value=".field-type .readonly"
             )
@@ -679,7 +683,7 @@ class TestBatchCommandAdmin(BatchCommandAdminMixin, StaticLiveServerTestCase):
                 sorted(self._command_device_names()),
                 sorted(device.name for device in devices1),
             )
-            self.assertEqual(self._command_statuses(), ["failed"] * 5)
+            self.assertEqual(self._command_statuses(), ["unavailable"] * 5)
 
         with self.subTest("change password"):
             self._fill_wizard(
@@ -697,7 +701,7 @@ class TestBatchCommandAdmin(BatchCommandAdminMixin, StaticLiveServerTestCase):
             self.assertEqual(summary["Type"], "Change password")
             self.assertNotIn("Command", summary)
             self.find_element(by=By.ID, value="execute-button").click()
-            self._wait_for_batch_result("small-password", "failed", 5)
+            self._wait_for_batch_result("small-password", "failed", 5, "unavailable")
             command_type = self.find_element(
                 by=By.CSS_SELECTOR, value=".field-type .readonly"
             )
@@ -706,7 +710,7 @@ class TestBatchCommandAdmin(BatchCommandAdminMixin, StaticLiveServerTestCase):
             )
             self.assertEqual(command_type.text, "Change password")
             self.assertEqual(command_input.text, "********")
-            self.assertEqual(self._command_statuses(), ["failed"] * 5)
+            self.assertEqual(self._command_statuses(), ["unavailable"] * 5)
 
         with self.subTest("device group target"):
             self._fill_wizard(
@@ -725,9 +729,9 @@ class TestBatchCommandAdmin(BatchCommandAdminMixin, StaticLiveServerTestCase):
             self.assertEqual(summary["Will run on"], "1 device")
             self.assertEqual(self._device_names(), [grouped_device.name])
             self.find_element(by=By.ID, value="execute-button").click()
-            self._wait_for_batch_result("small-group", "failed", 1)
+            self._wait_for_batch_result("small-group", "failed", 1, "unavailable")
             self.assertEqual(self._command_device_names(), [grouped_device.name])
-            self.assertEqual(self._command_statuses(), ["failed"])
+            self.assertEqual(self._command_statuses(), ["unavailable"])
 
         with self.subTest("location target"):
             self._fill_wizard(
@@ -746,9 +750,9 @@ class TestBatchCommandAdmin(BatchCommandAdminMixin, StaticLiveServerTestCase):
             self.assertEqual(summary["Will run on"], "1 device")
             self.assertEqual(self._device_names(), [located_device.name])
             self.find_element(by=By.ID, value="execute-button").click()
-            self._wait_for_batch_result("small-location", "failed", 1)
+            self._wait_for_batch_result("small-location", "failed", 1, "unavailable")
             self.assertEqual(self._command_device_names(), [located_device.name])
-            self.assertEqual(self._command_statuses(), ["failed"])
+            self.assertEqual(self._command_statuses(), ["unavailable"])
 
         with self.subTest("excluded devices"):
             self._fill_wizard(type="Reboot", label="small-excluded", organization=org1)
@@ -768,13 +772,13 @@ class TestBatchCommandAdmin(BatchCommandAdminMixin, StaticLiveServerTestCase):
             self.assertEqual(execute_button.text, "Execute on 4 devices")
             self.assertEqual(excluded_field.get_attribute("value"), excluded_pk)
             execute_button.click()
-            self._wait_for_batch_result("small-excluded", "failed", 4)
+            self._wait_for_batch_result("small-excluded", "failed", 4, "unavailable")
             affected_devices = self.find_element(
                 by=By.CSS_SELECTOR, value=".field-affected_devices .readonly"
             )
             device_pks = [row.get_attribute("data-device-pk") for row in self._rows()]
             self.assertEqual(affected_devices.text, "4")
-            self.assertEqual(self._command_statuses(), ["failed"] * 4)
+            self.assertEqual(self._command_statuses(), ["unavailable"] * 4)
             self.assertNotIn(excluded_pk, device_pks)
 
         with self.subTest("the exclusions do not survive a changed target set"):
@@ -826,7 +830,7 @@ class TestBatchCommandAdmin(BatchCommandAdminMixin, StaticLiveServerTestCase):
             self.assertEqual(execute_button.get_attribute("disabled"), None)
             self.assertEqual(excluded_field.get_attribute("value"), "")
             execute_button.click()
-            self._wait_for_batch_result("small-swapped", "failed", 1)
+            self._wait_for_batch_result("small-swapped", "failed", 1, "unavailable")
             self.assertEqual(self._command_device_names(), [located_device.name])
 
         self.assertEqual(self.get_browser_errors(), [])
@@ -1101,7 +1105,7 @@ class TestBatchCommandAdmin(BatchCommandAdminMixin, StaticLiveServerTestCase):
             self.assertEqual(checkbox.is_selected(), False)
 
             self.find_element(by=By.ID, value="execute-button").click()
-            self._wait_for_batch_result("large-reboot", "failed", 20)
+            self._wait_for_batch_result("large-reboot", "failed", 20, "unavailable")
             label = self.find_element(
                 by=By.CSS_SELECTOR, value=".field-label .readonly"
             )
@@ -1123,7 +1127,7 @@ class TestBatchCommandAdmin(BatchCommandAdminMixin, StaticLiveServerTestCase):
             self.assertEqual(affected_devices.text, "49")
             self.assertEqual(len(command_names), 20)
             self.assertEqual(paginator.text, "49 devices")
-            self.assertEqual(self._command_statuses(), ["failed"] * 20)
+            self.assertEqual(self._command_statuses(), ["unavailable"] * 20)
             self.assertEqual(
                 set(command_names) - {device.name for device in devices}, set()
             )
@@ -1216,7 +1220,7 @@ class TestBatchCommandAdmin(BatchCommandAdminMixin, StaticLiveServerTestCase):
             self.assertEqual(summary["Targets"], org1.name)
             self.assertEqual(summary["Will run on"], "50 devices")
             self.find_element(by=By.ID, value="execute-button").click()
-            self._wait_for_batch_result("menu-reboot", "failed", 20)
+            self._wait_for_batch_result("menu-reboot", "failed", 20, "unavailable")
             affected_devices = self.find_element(
                 by=By.CSS_SELECTOR, value=".field-affected_devices .readonly"
             )
@@ -1228,7 +1232,7 @@ class TestBatchCommandAdmin(BatchCommandAdminMixin, StaticLiveServerTestCase):
             self.assertEqual(
                 set(command_names) - {device.name for device in devices}, set()
             )
-            self.assertEqual(self._command_statuses(), ["failed"] * 20)
+            self.assertEqual(self._command_statuses(), ["unavailable"] * 20)
 
         with self.subTest("the changelist is reachable and searchable"):
             self.open(reverse("admin:index"))
@@ -1316,7 +1320,7 @@ class TestBatchCommandAdmin(BatchCommandAdminMixin, StaticLiveServerTestCase):
             )
             search(searched_device.name)
             self.assertEqual(self._command_device_names(), [searched_device.name])
-            self.assertEqual(self._command_statuses(), ["failed"])
+            self.assertEqual(self._command_statuses(), ["unavailable"])
             search("no-such-device")
             self.assertEqual(
                 self.find_element(
@@ -1332,8 +1336,8 @@ class TestBatchCommandAdmin(BatchCommandAdminMixin, StaticLiveServerTestCase):
                     args=[BatchCommand.objects.get(label="menu-reboot").pk],
                 )
             )
-            self._filter_by("status", "failed")
-            self.assertEqual(self._command_statuses(), ["failed"] * 20)
+            self._filter_by("status", "unavailable")
+            self.assertEqual(self._command_statuses(), ["unavailable"] * 20)
             self._filter_by("status", "success")
             self.assertEqual(
                 self.find_element(
@@ -1456,7 +1460,9 @@ class TestBatchCommandAdmin(BatchCommandAdminMixin, StaticLiveServerTestCase):
 
         with self.subTest("the first tab executes its own mass command"):
             self.find_element(by=By.ID, value="execute-button").click()
-            self._wait_for_batch_result("first-tab", "failed", rows_per_page)
+            self._wait_for_batch_result(
+                "first-tab", "failed", rows_per_page, "unavailable"
+            )
             self.assertEqual(change_page(), expected_change_page("first-tab"))
             self.assertLessEqual(set(self._command_device_names()), device_names)
             self.assertFalse(BatchCommand.objects.filter(label="second-tab").exists())
@@ -1465,7 +1471,9 @@ class TestBatchCommandAdmin(BatchCommandAdminMixin, StaticLiveServerTestCase):
             self.web_driver.switch_to.window(second_tab)
             self.assertEqual(self._summary()["Label"], "second-tab")
             self.find_element(by=By.ID, value="execute-button").click()
-            self._wait_for_batch_result("second-tab", "failed", rows_per_page)
+            self._wait_for_batch_result(
+                "second-tab", "failed", rows_per_page, "unavailable"
+            )
             self.assertEqual(change_page(), expected_change_page("second-tab"))
             self.assertLessEqual(set(self._command_device_names()), device_names)
 
@@ -1502,7 +1510,8 @@ class TestBatchCommandAdmin(BatchCommandAdminMixin, StaticLiveServerTestCase):
         )
         self._wait_for_url(batch_url, timeout=30)
         WebDriverWait(self.web_driver, 10).until(
-            lambda driver: self._command_statuses() == ["failed", "failed", "skipped"],
+            lambda driver: self._command_statuses()
+            == ["unavailable", "unavailable", "skipped"],
             message=f"got {self._command_statuses()}",
         )
 
@@ -1906,23 +1915,24 @@ class TestBatchCommandLiveUpdates(BatchCommandAdminMixin, ChannelsLiveServerTest
             self.assertEqual(summary["Will run on"], "2 devices")
             self.assertEqual(self._device_names(), [device.name for device in devices1])
             self.find_element(by=By.ID, value="execute-button").click()
-            self._wait_for_batch_result("isolated-reboot", "failed", 2)
+            self._wait_for_batch_result(
+                "isolated-reboot", "failed", 2, ("failed", "unavailable")
+            )
             self.assertEqual(
                 sorted(self._command_device_names()),
                 sorted(device.name for device in devices1),
             )
-            self.assertEqual(self._command_statuses(), ["failed"] * 2)
 
         with self.subTest("the batch page of the operator is updated live"):
-            command = Command.objects.filter(
+            command, other = Command.objects.filter(
                 batch_command__label="isolated-reboot"
-            ).first()
+            )
             command.status = "success"
             command.output = "operator output"
             command._save_without_resurrecting()
             self._wait_for_update(
                 lambda driver: sorted(self._command_statuses())
-                == ["failed", "success"],
+                == sorted(["success", other.status]),
                 message="the command update was never pushed to the page",
             )
             self.assertEqual(
@@ -1936,6 +1946,7 @@ class TestBatchCommandLiveUpdates(BatchCommandAdminMixin, ChannelsLiveServerTest
             self._fill_wizard(type="Reboot", label="excluded-reboot", organization=org1)
             self.find_element(by=By.ID, value="review-command-btn").click()
             self._wait_for_review_page()
+            self.find_element(by=By.ID, value="select-all-devices", wait_for="presence")
             checkbox = self.find_element(
                 by=By.CSS_SELECTOR, value="#result_list tbody .device-checkbox"
             )
@@ -1945,7 +1956,7 @@ class TestBatchCommandLiveUpdates(BatchCommandAdminMixin, ChannelsLiveServerTest
                 self.find_element(by=By.ID, value="selected-count").text, "1"
             )
             self.find_element(by=By.ID, value="execute-button").click()
-            self._wait_for_batch_result("excluded-reboot", "failed", 1)
+            self._wait_for_batch_result("excluded-reboot", "failed", 1, "unavailable")
             self.assertNotIn(
                 excluded_pk,
                 [row.get_attribute("data-device-pk") for row in self._rows()],
