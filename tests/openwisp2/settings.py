@@ -1,6 +1,8 @@
 import os
 import sys
 
+from celery.schedules import crontab
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DEBUG = True
 TESTING = os.environ.get("TESTING", False) or sys.argv[1:2] == ["test"]
@@ -101,7 +103,7 @@ INTERNAL_IPS = ["127.0.0.1"]
 ROOT_URLCONF = "openwisp2.urls"
 
 ASGI_APPLICATION = "openwisp2.asgi.application"
-if not TESTING:
+if not TESTING or "--exclude-tag=selenium_tests" not in sys.argv:
     CHANNEL_LAYERS = {
         "default": {
             "BACKEND": "channels_redis.core.RedisChannelLayer",
@@ -115,7 +117,6 @@ TIME_ZONE = "Europe/Rome"
 LANGUAGE_CODE = "en-gb"
 USE_TZ = True
 USE_I18N = False
-USE_L10N = False
 STATIC_URL = "/static/"
 MEDIA_URL = "/media/"
 MEDIA_ROOT = f"{os.path.dirname(BASE_DIR)}/media/"
@@ -224,6 +225,15 @@ OPENWISP_CONTROLLER_WHOIS_GEOIP_ACCOUNT = os.getenv(
 OPENWISP_CONTROLLER_WHOIS_GEOIP_KEY = os.getenv(
     "OPENWISP_CONTROLLER_WHOIS_GEOIP_KEY", ""
 )
+# Periodic cleanup task for WHOIS records
+# Shown here for example purposes
+# (this feature is disabled by default in the dev env)
+CELERY_BEAT_SCHEDULE = {
+    "cleanup_unreferenced_whois_records": {
+        "task": "openwisp_controller.config.whois.tasks.cleanup_unreferenced_whois_records",
+        "schedule": crontab(hour=2, minute=0),
+    }
+}
 
 TEST_RUNNER = "openwisp_utils.tests.TimeLoggingTestRunner"
 
@@ -293,6 +303,7 @@ if os.environ.get("SAMPLE_APP", False):
     CONNECTION_CREDENTIALS_MODEL = "sample_connection.Credentials"
     CONNECTION_DEVICECONNECTION_MODEL = "sample_connection.DeviceConnection"
     CONNECTION_COMMAND_MODEL = "sample_connection.Command"
+    CONNECTION_BATCHCOMMAND_MODEL = "sample_connection.BatchCommand"
     SUBNET_DIVISION_SUBNETDIVISIONRULE_MODEL = (
         "sample_subnet_division.SubnetDivisionRule"
     )

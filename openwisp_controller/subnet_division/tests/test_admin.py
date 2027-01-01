@@ -4,8 +4,8 @@ from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 from swapper import load_model
 
-from openwisp_controller.config.tests.test_admin import TestDeviceAdminMixin
 from openwisp_controller.config.tests.utils import (
+    TestDeviceAdminMixin,
     TestVpnX509Mixin,
     TestWireguardVpnMixin,
 )
@@ -48,6 +48,16 @@ class TestSubnetAdmin(
                 response,
                 f'<a href="{url}">{self.config.device.name}</a>',
             )
+
+        with self.subTest("Test device name is escaped"):
+            Device.objects.filter(pk=self.config.device_id).update(name="<b>device</b>")
+            response = self.client.get(
+                reverse(f"admin:{self.ipam_label}_subnet_changelist")
+            )
+            self.assertContains(
+                response, f'<a href="{url}">&lt;b&gt;device&lt;/b&gt;</a>'
+            )
+            self.assertNotContains(response, "<b>device</b>")
 
     def test_device_filter(self):
         subnet_changelist = reverse(f"admin:{self.ipam_label}_subnet_changelist")

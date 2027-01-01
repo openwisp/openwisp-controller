@@ -20,20 +20,19 @@ class JsonSchemaWidget(AdminTextareaWidget):
     @property
     def media(self):
         js = [
-            "config/js/lib/advanced-mode.js",
-            "config/js/lib/tomorrow_night_bright.js",
             "config/js/lib/jsonschema-ui.js",
             "admin/js/jquery.init.js",
             "config/js/widget.js",
             "config/js/utils.js",
         ]
-        css = {
-            "all": [
-                f"config/css/{path}"
-                for path in ("lib/jsonschema-ui.css", "lib/advanced-mode.css")
-            ]
-        }
-        return forms.Media(js=js, css=css)
+        css = ["config/css/lib/jsonschema-ui.css"]
+        if self.advanced_mode:
+            js = [
+                "config/js/lib/advanced-mode.js",
+                "config/js/lib/tomorrow_night_bright.js",
+            ] + js
+            css.append("config/css/lib/advanced-mode.css")
+        return forms.Media(js=js, css={"all": css})
 
     def render(self, name, value, attrs=None, renderer=None):
         template = get_template("admin/config/jsonschema-widget.html")

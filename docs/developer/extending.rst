@@ -70,7 +70,7 @@ you can then import the result into your project.
 
 For more information about how to work with django projects and django
 apps, please refer to the `django documentation
-<https://docs.djangoproject.com/en/4.2/intro/tutorial01/>`_.
+<https://docs.djangoproject.com/en/5.2/intro/tutorial01/>`_.
 
 2. Install ``openwisp-controller``
 ----------------------------------
@@ -211,7 +211,7 @@ Ensure you are using one of the available geodjango backends, e.g.:
     }
 
 For more information about GeoDjango, please refer to the `geodjango
-documentation <https://docs.djangoproject.com/en/4.2/ref/contrib/gis/>`_.
+documentation <https://docs.djangoproject.com/en/5.2/ref/contrib/gis/>`_.
 
 8. Django Channels Setup
 ------------------------
@@ -225,19 +225,20 @@ Create ``asgi.py`` in your project folder and add following lines in it:
     from channels.security.websocket import AllowedHostsOriginValidator
     from django.core.asgi import get_asgi_application
 
-    from openwisp_controller.routing import get_routes
+    django_asgi_app = get_asgi_application()
 
-    # You can also add your routes like this
-    from my_app.routing import my_routes
+    from openwisp_controller.routing import get_routes
 
     application = ProtocolTypeRouter(
         {
-            "http": get_asgi_application(),
+            "http": django_asgi_app,
             "websocket": AllowedHostsOriginValidator(
-                AuthMiddlewareStack(URLRouter(get_routes() + my_routes))
+                AuthMiddlewareStack(URLRouter(get_routes()))
             ),
         }
     )
+
+To add custom routes, append them to ``get_routes()`` in the URL router.
 
 9. Other Settings
 -----------------
@@ -248,14 +249,14 @@ Add the following settings to ``settings.py``:
 
     FORM_RENDERER = "django.forms.renderers.TemplatesSetting"
 
-    ASGI_APPLICATION = "my_project.asgi.application"
+    ASGI_APPLICATION = "mycontroller.asgi.application"
     CHANNEL_LAYERS = {
         "default": {"BACKEND": "channels.layers.InMemoryChannelLayer"},
     }
 
 For more information about FORM_RENDERER setting, please refer to the
 `FORM_RENDERER documentation
-<https://docs.djangoproject.com/en/4.2/ref/settings/#form-renderer>`_. For
+<https://docs.djangoproject.com/en/5.2/ref/settings/#form-renderer>`_. For
 more information about ASGI_APPLICATION setting, please refer to the
 `ASGI_APPLICATION documentation
 <https://channels.readthedocs.io/en/latest/deploying.html#configuring-the-asgi-application>`_.
@@ -298,7 +299,7 @@ You have to replicate and adapt that code in your project.
 
 For more information regarding the concept of ``AppConfig`` please refer
 to the `"Applications" section in the django documentation
-<https://docs.djangoproject.com/en/4.2/ref/applications/>`_.
+<https://docs.djangoproject.com/en/5.2/ref/applications/>`_.
 
 11. Create Your Custom Models
 -----------------------------
@@ -323,7 +324,7 @@ You can add fields in a similar way in your ``models.py`` file.
 
     If you have any doubt regarding how to use, extend or develop models
     please refer to the `"Models" section in the django documentation
-    <https://docs.djangoproject.com/en/4.2/topics/db/models/>`_.
+    <https://docs.djangoproject.com/en/5.2/topics/db/models/>`_.
 
 12. Add Swapper Configurations
 ------------------------------
@@ -354,6 +355,7 @@ Once you have created the models, add the following to your
     CONNECTION_CREDENTIALS_MODEL = "sample_connection.Credentials"
     CONNECTION_DEVICECONNECTION_MODEL = "sample_connection.DeviceConnection"
     CONNECTION_COMMAND_MODEL = "sample_connection.Command"
+    CONNECTION_BATCHCOMMAND_MODEL = "sample_connection.BatchCommand"
     SUBNET_DIVISION_SUBNETDIVISIONRULE_MODEL = "sample_subnet_division.SubnetDivisionRule"
     SUBNET_DIVISION_SUBNETDIVISIONINDEX_MODEL = "sample_subnet_division.SubnetDivisionIndex"
 
@@ -393,7 +395,7 @@ Create database migrations:
 
 For more information, refer to the `"Migrations" section in the django
 documentation
-<https://docs.djangoproject.com/en/4.2/topics/migrations/>`_.
+<https://docs.djangoproject.com/en/5.2/topics/migrations/>`_.
 
 14. Create the Admin
 --------------------
@@ -419,7 +421,7 @@ are described below.
     For more information regarding how the django admin works, or how it
     can be customized, please refer to `"The django admin site" section in
     the django documentation
-    <https://docs.djangoproject.com/en/4.2/ref/contrib/admin/>`_.
+    <https://docs.djangoproject.com/en/5.2/ref/contrib/admin/>`_.
 
 14.1. Monkey Patching
 ~~~~~~~~~~~~~~~~~~~~~
@@ -544,21 +546,22 @@ resort to monkey patching, you can proceed as follows:
 
 .. code-block:: python
 
-    from openwisp_controller.connection.admin import (
-        CredentialsAdmin as BaseCredentialsAdmin,
-    )
     from django.contrib import admin
     from swapper import load_model
 
-    Credentials = load_model("openwisp_controller", "Credentials")
+    from openwisp_controller.connection.admin import (
+        CredentialsAdmin as BaseCredentialsAdmin,
+    )
+
+    Credentials = load_model("connection", "Credentials")
 
     admin.site.unregister(Credentials)
 
 
-    @admin.register(Device)
+    @admin.register(Credentials)
     class CredentialsAdmin(BaseCredentialsAdmin):
-        pass
         # add your changes here
+        pass
 
 ``sample_geo``
 ++++++++++++++
@@ -665,6 +668,7 @@ resort to monkey patching, you can proceed as follows:
 .. code-block:: python
 
     from django.contrib import admin
+    from django.urls import include, path
     from openwisp_controller.config.utils import get_controller_urls
     from openwisp_controller.geo.utils import get_geo_urls
 
@@ -674,23 +678,36 @@ resort to monkey patching, you can proceed as follows:
     urlpatterns = [
         # ... other urls in your project ...
         # Use only when changing controller API views (discussed below)
-        # url(r'^controller/', include((get_controller_urls(config_views), 'controller'), namespace='controller'))
-        # Use only when changing geo API views (discussed below)
-        # url(r'^geo/', include((get_geo_urls(geo_views), 'geo'), namespace='geo')),
+        # path(
+        #     "",
+        #     include(
+        #         (get_controller_urls(config_views), "controller"),
+        #         namespace="controller",
+        #     ),
+        # ),
+        # Use only when changing geo API views (discussed below);
+        # geo URL patterns already include the api/v1/ prefix, so mount at the root
+        # path(
+        #     "",
+        #     include(
+        #         (get_geo_urls(geo_views), "geo_api"),
+        #         namespace="geo_api",
+        #     ),
+        # ),
         # openwisp-controller urls
-        url(
-            r"",
+        path(
+            "",
             include(
                 ("openwisp_controller.config.urls", "config"),
                 namespace="config",
             ),
         ),
-        url(r"", include("openwisp_controller.urls")),
+        path("", include("openwisp_controller.urls")),
     ]
 
 For more information about URL configuration in django, please refer to
 the `"URL dispatcher" section in the django documentation
-<https://docs.djangoproject.com/en/4.2/topics/http/urls/>`_.
+<https://docs.djangoproject.com/en/5.2/topics/http/urls/>`_.
 
 16. Import the Automated Tests
 ------------------------------
@@ -705,8 +722,6 @@ defined in the base classes to test your own behavior.
 
 See the tests in sample_app to find out how to do this.
 
-- `project common tests.py
-  <https://github.com/openwisp/openwisp-controller/tree/master/tests/openwisp2/tests.py>`_
 - `sample_config tests.py
   <https://github.com/openwisp/openwisp-controller/tree/master/tests/openwisp2/sample_config/tests.py>`_
 - `sample_geo tests.py
@@ -738,7 +753,7 @@ Substitute ``mycontroller`` with the name you chose in step 1.
 
 For more information about automated tests in django, please refer to
 `"Testing in Django"
-<https://docs.djangoproject.com/en/4.2/topics/testing/>`_.
+<https://docs.djangoproject.com/en/5.2/topics/testing/>`_.
 
 Other Base Classes that Can Be Inherited and Extended
 -----------------------------------------------------
@@ -757,7 +772,7 @@ for extending views.
 
 For more information about django views, please refer to the `views
 section in the django documentation
-<https://docs.djangoproject.com/en/4.2/topics/http/views/>`_.
+<https://docs.djangoproject.com/en/5.2/topics/http/views/>`_.
 
 2. Extending the Geo API Views
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -770,7 +785,77 @@ views.
 
 For more information about django views, please refer to the `views
 section in the django documentation
-<https://docs.djangoproject.com/en/4.2/topics/http/views/>`_.
+<https://docs.djangoproject.com/en/5.2/topics/http/views/>`_.
+
+Only the views you want to customize need to be defined in the custom
+module: whenever a view is missing, ``get_geo_urls`` falls back to the
+standard view. Geo URL patterns already include the ``api/v1/`` prefix, so
+geo API URLs must be included at the root path (``path("",
+include(...))``) to avoid duplicating it.
+
+3. Extending the REST API Views
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The REST API URL helpers accept a custom views module: ``get_api_urls``
+(imported from ``openwisp_controller.config.api.urls`` or
+``openwisp_controller.connection.api.urls``), ``get_pki_api_urls``
+(imported from ``openwisp_controller.pki.api.urls``), and ``get_geo_urls``
+(imported from ``openwisp_controller.geo.utils``).
+
+The custom views module only needs to define the views you want to
+customize: whenever a view is missing, the helper falls back to the
+standard view, so there is no need to duplicate the full set of views. The
+default API URLs are already loaded automatically by the app with the
+standard views. The following URL configuration is only needed when
+customizing the API views: it must be added before the default
+configuration include, or instead of it, so the custom URLs take
+precedence:
+
+.. code-block:: python
+
+    from django.urls import include, path
+
+    from openwisp_controller.config.api.urls import get_api_urls
+    from yourcustom.api import views as api_views
+
+    urlpatterns = [
+        # ... other urls in your project ...
+        # use only if you are customizing config API views
+        path(
+            "api/v1/",
+            include(
+                (get_api_urls(api_views), "config_api"),
+                namespace="config_api",
+            ),
+        ),
+    ]
+
+The views module may define only a subset of the views, for example:
+
+.. code-block:: python
+
+    # in yourcustom/api/views.py
+    from openwisp_controller.config.api.views import (
+        DeviceListCreateView as BaseDeviceListCreateView,
+    )
+
+
+    class DeviceListCreateView(BaseDeviceListCreateView):
+        pass
+
+
+    device_list = DeviceListCreateView.as_view()
+
+All other views (templates, VPNs, device groups, downloads, etc.) fall
+back to the standard implementation. The same pattern applies to the
+connection, PKI, and geo API views, with one difference: connection and
+geo URL patterns already include the ``api/v1/`` prefix, so their API URLs
+must be included at the root path (``path("", include(...))``) to avoid
+duplicating it.
+
+For more information about django views, please refer to the `views
+section in the django documentation
+<https://docs.djangoproject.com/en/5.2/topics/http/views/>`_.
 
 .. _custom_subnet_division_rule_types:
 
