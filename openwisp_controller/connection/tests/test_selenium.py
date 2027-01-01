@@ -165,6 +165,33 @@ class TestDeviceAdmin(
             device_conn.save()
             self.assertFalse(submit_invalid_form_toggling_enabled().is_displayed())
 
+    def test_command_rejection_after_connection_disabled(self):
+        org = self._get_org()
+        device = self._create_config(organization=org).device
+        connection = self._create_device_connection(
+            device=device, credentials=self._create_credentials(organization=org)
+        )
+        self.login()
+        self.open(
+            reverse(f"admin:{self.config_app_label}_device_change", args=[device.id])
+        )
+        self.hide_loading_overlay()
+        self.wait_for_visibility(By.CSS_SELECTOR, "ul.object-tools a#send-command")
+        # Another user disables the connection after the page is loaded
+        connection.enabled = False
+        connection.save()
+        self.find_element(By.CSS_SELECTOR, "ul.object-tools a#send-command").click()
+        self.find_element(
+            By.CSS_SELECTOR, 'button.ow-command-btn[data-command="reboot"]'
+        ).click()
+        self.find_element(By.CSS_SELECTOR, "#ow-command-confirm-yes").click()
+        self.wait_for_invisibility(By.CSS_SELECTOR, "#loading-overlay", timeout=10)
+        error = self.wait_for_visibility(
+            By.CSS_SELECTOR, "#ow-command-overlay-request-error"
+        )
+        self.assertEqual(error.text, "Device has no enabled SSH connection.")
+        self.assertEqual(Command.objects.count(), 0)
+
     def test_device_form_shows_command_input_as_text(self):
         org = self._get_org()
         device_conn = self._create_device_connection(
