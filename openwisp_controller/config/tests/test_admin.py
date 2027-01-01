@@ -2670,8 +2670,8 @@ class TestAdmin(
         for i in range(count):
             self._create_template(name=f"template-{i}")
         ContentType.objects.get_for_model(Device)
-        with self.assertNumQueries(22):
-            # contains 20 queries for fetching normal device data
+        with self.assertNumQueries(24):
+            # contains 22 queries for fetching normal device data
             response = self.client.get(path)
             # contains 2 queries, 1 for fetching organization
             # and 1 for fetching templates

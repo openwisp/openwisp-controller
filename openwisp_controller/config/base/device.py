@@ -312,6 +312,8 @@ class AbstractDevice(OrgMixin, BaseModel):
         if not state_adding:
             self._load_deferred_initial_values()
         super().save(*args, **kwargs)
+        if state_adding:
+            self._set_initial_values_for_changed_checked_fields()
         if app_settings.WHOIS_CONFIGURED:
             self._check_last_ip(creating=state_adding)
         if state_adding and self.group and self.group.templates.exists():
