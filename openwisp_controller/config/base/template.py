@@ -15,6 +15,7 @@ from swapper import get_model_name, load_model
 from taggit.managers import TaggableManager
 
 from ...base import ShareableOrgMixinUniqueName
+from .. import settings as app_settings
 from ..settings import DEFAULT_AUTO_CERT
 from ..tasks import (
     auto_add_template_to_existing_configs,
@@ -325,6 +326,9 @@ class AbstractTemplate(ShareableOrgMixinUniqueName, BaseConfig):
             organization_context = {}
             if hasattr(organization, "config_settings"):
                 organization_context = organization.config_settings.get_context()
+                # the only device variable which organizations can't override
+                if app_settings.HARDWARE_ID_ENABLED:
+                    organization_context.pop("hardware_id", None)
             try:
                 Config._validate_unique_vpns(t for t in templates if t.type == "vpn")
                 self._validate_merged_templates(

@@ -432,6 +432,30 @@ class TestTemplate(CreateConfigTemplateMixin, TestVpnX509Mixin, TestCase):
                         name="default-2", organization=organization, **options
                     )
 
+    def test_default_templates_conflict_organization_hardware_id(self):
+        org = self._get_org()
+        OrganizationConfigSettings.objects.create(
+            organization=org, context={"hardware_id": "longer-than-15-characters"}
+        )
+        self._create_template(
+            name="default-1",
+            organization=org,
+            default=True,
+            default_values={"hardware_id": "lan"},
+            config={"interfaces": [{"name": "{{ hardware_id }}", "type": "ethernet"}]},
+        )
+        template = self._create_template(name="default-2", organization=org)
+        template.default = True
+
+        with self.subTest("the value of the device is used if enabled"):
+            with mock.patch.object(app_settings, "HARDWARE_ID_ENABLED", True):
+                template.full_clean()
+
+        with self.subTest("the value of the organization is used if disabled"):
+            with mock.patch.object(app_settings, "HARDWARE_ID_ENABLED", False):
+                with self.assertRaises(ValidationError):
+                    template.full_clean()
+
     def test_default_templates_conflict_missing_name(self):
         self._create_template(name="default-1", default=True)
         template = Template(
