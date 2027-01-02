@@ -3,7 +3,9 @@ import ipaddress
 import json
 import logging
 import subprocess
+import threading
 from copy import deepcopy
+from functools import partial
 from subprocess import CalledProcessError, TimeoutExpired
 
 import shortuuid
@@ -38,6 +40,19 @@ from .base import BaseConfig, ConfigChecksumCacheMixin
 from .cache import CacheDependency, CacheInvalidationMixin, _resolve_pk_snapshot
 
 logger = logging.getLogger(__name__)
+
+
+class _PendingWebhooks(threading.local):
+    """IDs of the VPNs whose webhook waits for commit in the current thread.
+
+    A rollback leaves its ID here, which sends nothing without a callback.
+    """
+
+    def __init__(self):
+        self.vpn_ids = set()
+
+
+_pending_webhooks = _PendingWebhooks()
 
 
 def _peer_cache_key(vpn):
@@ -484,18 +499,41 @@ class AbstractVpn(
                 instance._update_zt_server(kwargs.get("config"))
         if instance._is_backend_type("wireguard"):
             if instance.webhook_endpoint and instance.auth_token:
-                transaction.on_commit(
-                    lambda: trigger_vpn_server_endpoint.delay(
-                        endpoint=instance.webhook_endpoint,
-                        auth_token=instance.auth_token,
-                        vpn_id=instance.pk,
-                    )
-                )
+                instance._trigger_webhook()
             else:
                 logger.info(
                     f"Cannot update configuration of {instance.name} VPN server, "
                     "webhook endpoint and authentication token are empty."
                 )
+
+    def _trigger_webhook(self):
+        """Queues the webhook update after commit, once per VPN and transaction."""
+        # Register a callback for each change, because a rolled back savepoint
+        # drops its own callbacks. The first one that runs sends the request.
+        _pending_webhooks.vpn_ids.add(self.pk)
+        transaction.on_commit(partial(self._send_webhook, vpn_id=self.pk))
+
+    @classmethod
+    def _send_webhook(cls, vpn_id):
+        # The task reads the peers after commit, so one request covers all changes.
+        if vpn_id not in _pending_webhooks.vpn_ids:
+            return
+        _pending_webhooks.vpn_ids.remove(vpn_id)
+        # The VPN may have changed since the callback was registered. Check the
+        # backend too, because ZeroTier keeps its controller token in auth_token.
+        queryset = cls.objects.filter(pk=vpn_id, backend__icontains="wireguard")
+        vpn = queryset.values("webhook_endpoint", "auth_token").first()
+        if not vpn or not (vpn["webhook_endpoint"] and vpn["auth_token"]):
+            logger.info(
+                f"Cannot update configuration of VPN server {vpn_id}, it was "
+                "deleted, is not a WireGuard VPN or has no webhook settings."
+            )
+            return
+        trigger_vpn_server_endpoint.delay(
+            endpoint=vpn["webhook_endpoint"],
+            auth_token=vpn["auth_token"],
+            vpn_id=vpn_id,
+        )
 
     def _auto_create_cert(self):
         """
