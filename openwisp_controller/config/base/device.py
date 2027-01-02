@@ -294,6 +294,10 @@ class AbstractDevice(OrgMixin, BaseModel):
             else:
                 self.key = self.generate_key(shared_secret)
         state_adding = self._state.adding
+        if not state_adding:
+            # Capture initial values of fields that were deferred when loaded
+            # *before* saving, otherwise the DB already holds the new value
+            self._get_initial_values_for_checked_fields()
         super().save(*args, **kwargs)
         if app_settings.WHOIS_CONFIGURED:
             self._check_last_ip(creating=state_adding)
@@ -360,6 +364,7 @@ class AbstractDevice(OrgMixin, BaseModel):
 
             if self._has_config():
                 self.config.set_status_modified()
+            self._initial_name = self.name
 
     def _check_group_id_changed(self):
         if self._initial_group_id == models.DEFERRED:
@@ -369,6 +374,7 @@ class AbstractDevice(OrgMixin, BaseModel):
             self._send_device_group_changed_signal(
                 self, self.group_id, self._initial_group_id
             )
+            self._initial_group_id = self.group_id
 
     def _check_management_ip_changed(self):
         if self._initial_management_ip == models.DEFERRED:
@@ -393,7 +399,9 @@ class AbstractDevice(OrgMixin, BaseModel):
         )
 
     @classmethod
-    def _send_device_group_changed_signal(cls, instance, group_id, old_group_id):
+    def _send_device_group_changed_signal(
+        cls, instance, group_id, old_group_id, **kwargs
+    ):
         """
         Emits ``device_group_changed`` signal.
         Called also by ``change_device_group`` admin action method.
@@ -403,6 +411,7 @@ class AbstractDevice(OrgMixin, BaseModel):
             instance=instance,
             group_id=group_id,
             old_group_id=old_group_id,
+            **kwargs,
         )
 
     @property

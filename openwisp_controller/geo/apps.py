@@ -10,7 +10,11 @@ from django.utils.translation import gettext_lazy as _
 from django_loci.apps import LociConfig
 from swapper import get_model_name
 
-from openwisp_controller.config.signals import whois_fetched, whois_lookup_skipped
+from openwisp_controller.config.signals import (
+    device_group_changed,
+    whois_fetched,
+    whois_lookup_skipped,
+)
 from openwisp_utils.admin_theme import register_dashboard_chart
 from openwisp_utils.admin_theme.menu import register_menu_group
 
@@ -29,6 +33,11 @@ class GeoConfig(LociConfig):
 
     def __setmodels__(self):
         self.location_model = swapper.load_model("geo", "Location")
+        self.device_model = swapper.load_model("config", "Device")
+        self.device_location_model = swapper.load_model("geo", "DeviceLocation")
+        self.device_group_location_model = swapper.load_model(
+            "geo", "DeviceGroupLocation"
+        )
         self.org_geo_settings_model = swapper.load_model(
             "geo", "OrganizationGeoSettings"
         )
@@ -69,6 +78,68 @@ class GeoConfig(LociConfig):
             whois_lookup_skipped_handler,
             dispatch_uid="whois_lookup_skipped_estimated_location_handler",
         )
+        device_group_changed.connect(
+            self.assign_device_group_location,
+            sender=self.device_model,
+            dispatch_uid="assign_device_group_location_on_device_change",
+        )
+        post_save.connect(
+            self.assign_device_group_location_on_create,
+            sender=self.device_model,
+            dispatch_uid="assign_device_group_location_on_device_create",
+        )
+
+    def assign_device_group_location_on_create(
+        self, sender, instance, created, **kwargs
+    ):
+        if created and instance.group_id:
+            self.assign_device_group_location(
+                sender=sender, instance=instance, group_id=instance.group_id
+            )
+
+    def assign_device_group_location(
+        self, sender, instance, group_id, bulk_cache=None, **kwargs
+    ):
+        if not group_id:
+            return
+        if not self.device_model.objects.filter(
+            pk=instance.pk, group_id=group_id
+        ).exists():
+            return
+        # during bulk assignment the same group is looked up for each device,
+        # ``bulk_cache`` lets the caller share one lookup across the batch
+        if bulk_cache is not None and group_id in bulk_cache:
+            group_location = bulk_cache[group_id]
+        else:
+            group_location = self.device_group_location_model.objects.filter(
+                content_object_id=group_id
+            ).first()
+            if bulk_cache is not None:
+                bulk_cache[group_id] = group_location
+        if not group_location or not group_location.location_id:
+            return
+        device_location, created = self.device_location_model.objects.get_or_create(
+            content_object=instance,
+            defaults={
+                "location_id": group_location.location_id,
+                "floorplan_id": group_location.floorplan_id,
+                "indoor": group_location.indoor,
+            },
+        )
+        if not created and not device_location.location_id:
+            with transaction.atomic():
+                locked_location = (
+                    self.device_location_model.objects.select_for_update()
+                    .filter(pk=device_location.pk)
+                    .first()
+                )
+                if locked_location and not locked_location.location_id:
+                    locked_location.location_id = group_location.location_id
+                    locked_location.floorplan_id = group_location.floorplan_id
+                    locked_location.indoor = group_location.indoor
+                    locked_location.save(
+                        update_fields=["location_id", "floorplan_id", "indoor"]
+                    )
 
     def register_dashboard_charts(self):
         register_dashboard_chart(
