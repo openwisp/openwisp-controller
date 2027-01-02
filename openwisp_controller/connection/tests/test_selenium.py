@@ -111,7 +111,7 @@ class TestDeviceAdmin(
             credentials=self._create_credentials(organization=org),
         )
         self._create_command(device_conn=device_conn)
-        command = '<b class="injected">injected-command</b>'
+        command = '<b class="injected">injected-command</b>' + "x" * 615
         self.login()
         self.open(
             reverse(
@@ -131,8 +131,21 @@ class TestDeviceAdmin(
             value='#id_command_set-0-input_jsoneditor input[name="root[command]"]',
         ).send_keys(command, Keys.TAB)
         self.wait_for_script(
-            "return django._jsonEditors['id_command_set-0-input_jsoneditor']"
-            ".getValue().command === arguments[0];",
+            "try {"
+            " return django._jsonEditors['id_command_set-0-input_jsoneditor']"
+            ".getValue().command === arguments[0]"
+            " && JSON.parse("
+            "document.getElementById('id_command_set-0-input').value"
+            ").command === arguments[0];"
+            "} catch (e) { return false; }",
+            command,
+        )
+        # The single-line editor cannot retain newlines; submit a multiline payload
+        # to exercise rendering independently of the editor widget.
+        command += "\n    echo indented"
+        self.web_driver.execute_script(
+            "document.getElementById('id_command_set-0-input').value = "
+            "JSON.stringify({command: arguments[0]});",
             command,
         )
         self.find_element(by=By.CSS_SELECTOR, value="#ow-command-submit-btn").click()
@@ -149,20 +162,133 @@ class TestDeviceAdmin(
             '//div[contains(.,"injected-command")]',
             timeout=5,
         )
-        inputs = [
-            element.text
-            for element in self.find_elements(
-                by=By.CSS_SELECTOR,
-                value=".dynamic-command_set-2 .field-input .readonly",
-            )
-        ]
-        self.assertIn(command, inputs, "the command input is not displayed as text")
-        self.assertFalse(
-            self.web_driver.find_elements(
-                By.CSS_SELECTOR, "#command_set-2-group .injected"
-            ),
-            "the command input was rendered as HTML",
-        )
+        initial_positions = {}
+        for reload in (False, True):
+            with self.subTest(reload=reload):
+                if reload:
+                    self.web_driver.refresh()
+                    self.hide_loading_overlay()
+                    self.find_element(
+                        by=By.CSS_SELECTOR, value="#tabs-container li.recent.commands a"
+                    ).click()
+                element = WebDriverWait(self.web_driver, 5).until(
+                    EC.visibility_of_element_located(
+                        (
+                            By.XPATH,
+                            '//div[contains(@class,"field-input_data")]'
+                            '//div[contains(@class,"readonly") and '
+                            'contains(.,"injected-command")]',
+                        )
+                    ),
+                    message=f"Recent Commands input not visible (reload={reload})",
+                )
+                text = self.web_driver.execute_script(
+                    "const clone = arguments[0].cloneNode(true);"
+                    "clone.querySelectorAll('br').forEach(br => br.replaceWith('\\n'));"
+                    "return clone.textContent;",
+                    element,
+                )
+                self.assertEqual(text.strip(), command)
+                self.web_driver.execute_script(
+                    "const element = arguments[0], input = arguments[1];"
+                    "const row = element.closest('.dynamic-command_set-2');"
+                    "const id = row.querySelector('input[name$=\"-id\"]').value;"
+                    "element.textContent = 'waiting for update';"
+                    "initCommandWebSockets(django.jQuery, {"
+                    "open() {}, addEventListener(type, listener) {"
+                    "listener({data: JSON.stringify({model: 'Command', data: {"
+                    "id, input: {command: input}, status: 'success',"
+                    "output: 'First line\\n    ' + 'x'.repeat(615),"
+                    "modified: new Date().toISOString()"
+                    "}})});}});",
+                    element,
+                    command,
+                )
+                status = element.find_element(
+                    By.XPATH,
+                    "ancestor::fieldset//span[contains(@class, 'command-status')]",
+                )
+                self.assertEqual(status.text, "success")
+                self.assertIn("success", status.get_attribute("class").split())
+                for field in (
+                    "status",
+                    "input_data",
+                    "output_data",
+                    "type",
+                    "created",
+                    "modified",
+                ):
+                    position = self.web_driver.execute_script(
+                        "const row = arguments[0].closest('.dynamic-command_set-2');"
+                        "const field = row.querySelector('.field-' + arguments[1] + "
+                        "', .field-' + arguments[1] + '_display');"
+                        "const value = field.querySelector('.readonly')"
+                        ".getBoundingClientRect();"
+                        "const label = field.querySelector('label')"
+                        ".getBoundingClientRect();"
+                        "return [value.left - label.left, value.top - label.top];",
+                        element,
+                        field,
+                    )
+                    if reload and field in initial_positions:
+                        for actual, expected in zip(position, initial_positions[field]):
+                            self.assertAlmostEqual(
+                                actual,
+                                expected,
+                                delta=1,
+                                msg=f"{field} moved relative to its label after reload",
+                            )
+                    else:
+                        initial_positions[field] = position
+                self.assertEqual(element.get_attribute("textContent"), command)
+                for field in ("input_data", "output_data"):
+                    value = element.find_element(
+                        By.XPATH,
+                        f"ancestor::fieldset//div[contains(@class, 'field-{field}')]"
+                        "//div[@class='readonly']",
+                    )
+                    self.assertIn(
+                        "monospace", value.value_of_css_property("font-family")
+                    )
+                    self.assertEqual(
+                        value.value_of_css_property("white-space"), "pre-wrap"
+                    )
+                    self.assertTrue(
+                        self.web_driver.execute_script(
+                            "const input = arguments[0].getBoundingClientRect();"
+                            "const fieldset = arguments[0].closest('fieldset')"
+                            ".getBoundingClientRect();"
+                            "return input.right <= fieldset.right + 1;",
+                            value,
+                        ),
+                        f"{field} extends beyond its fieldset",
+                    )
+                    self.assertTrue(
+                        self.web_driver.execute_script(
+                            "return arguments[0].scrollWidth "
+                            "<= arguments[0].clientWidth;",
+                            value,
+                        ),
+                        f"{field} overflows its visible width",
+                    )
+                    self.assertTrue(
+                        self.web_driver.execute_script(
+                            "const parent = arguments[0].parentElement;"
+                            "if (getComputedStyle(parent).flexDirection !== 'row') "
+                            "return true;"
+                            "return arguments[0].getBoundingClientRect().top < "
+                            "parent.querySelector('label')"
+                            ".getBoundingClientRect().bottom;",
+                            value,
+                        ),
+                        f"{field} wrapped below its label in a horizontal layout",
+                    )
+                self.assertFalse(
+                    self.web_driver.find_elements(
+                        By.CSS_SELECTOR, "#command_set-2-group .injected"
+                    ),
+                    "the command input was rendered as HTML",
+                )
 
 
 @tag("selenium_tests")

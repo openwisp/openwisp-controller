@@ -23,7 +23,10 @@ li.commands:not(.recent) {
 .field-output_data .readonly {
   font-family: monospace;
   line-height: 1.5em;
-  white-space: pre;
+  white-space: pre-wrap;
+  word-break: break-all;
+  min-width: 0;
+  flex: 1;
 }
 #command_set-2-group .form-row.field-batch_command:not(:has(a)) {
   display: none;

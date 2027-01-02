@@ -218,7 +218,7 @@ class Ssh(object):
         # log standard error
         error = stderr.read().decode("utf-8", "ignore")
         if error:
-            if not output.endswith("\n"):
+            if output and not output.endswith("\n"):
                 output += "\n"
             output += error
         # abort the operation if any of the command

@@ -485,36 +485,35 @@ function initCommandOverlay($) {
                 )}</span></h3>
                     <fieldset class="module aligned ">
                     <div class="form-row field-status">
-                        <div><label>Status:</label><div class="readonly">${escapeHtml(
+                        <div class="flex-container"><label>Status:</label><div class="readonly">${escapeHtml(
                           response.status,
                         )}</div></div>
                     </div>
                     <div class="form-row field-type">
-                        <div><label>Type:</label><div class="readonly">${escapeHtml(
+                        <div class="flex-container"><label>Type:</label><div class="readonly">${escapeHtml(
                           response.type,
                         )}</div></div>
                     </div>
-                    <div class="form-row field-input">
-                        <div><label>Input:</label><div class="readonly">${escapeHtml(input)}</div></div>
+                    <div class="form-row field-input_data">
+                        <div class="flex-container"><label>Input:</label><div class="readonly">${escapeHtml(input)}</div></div>
                     </div>
                     <div class="form-row field-output_data">
-                        <div>
+                        <div class="flex-container">
                             <label>Output:</label>
                             <div class="readonly">${
                               response.status === "in-progress"
                                 ? '<div class="loader recent-commands-loader"></div>'
                                 : escapeHtml(response.output)
-                            }
-                            </div>
+                            }</div>
                         </div>
                     </div>
                     <div class="form-row field-created">
-                        <div><label>Created:</label> <div class="readonly">${getFormattedDateTimeString(
+                        <div class="flex-container"><label>Created:</label> <div class="readonly">${getFormattedDateTimeString(
                           response.created,
                         )}</div></div>
                     </div>
                     <div class="form-row field-modified">
-                        <div><label>Modified:</label><div class="readonly">${getFormattedDateTimeString(
+                        <div class="flex-container"><label>Modified:</label><div class="readonly">${getFormattedDateTimeString(
                           response.created,
                         )}</div></div>
                     </div>
@@ -565,8 +564,15 @@ function initCommandWebSockets($, commandWebSocket) {
       input = "";
     }
 
-    commandObjectFieldset.find(".field-status .readonly").text(data.status);
-    commandObjectFieldset.find(".field-input .readonly").text(input);
+    const statusField = commandObjectFieldset.find(
+      ".field-status .readonly, .field-status_display .readonly",
+    );
+    const status = $("<span>").addClass("command-status").text(data.status);
+    if (["success", "failed", "in-progress"].includes(data.status)) {
+      status.addClass(data.status);
+    }
+    statusField.empty().append(status);
+    commandObjectFieldset.find(".field-input_data .readonly").text(input);
     commandObjectFieldset.find(".field-output_data .readonly").text(data.output);
 
     // Is it required to update modified timestamp?
