@@ -7,6 +7,9 @@ from openwisp_controller.subnet_division.tests.test_admin import (
 from openwisp_controller.subnet_division.tests.test_admin import (
     TestSubnetAdmin as BaseTestSubnetAdmin,
 )
+from openwisp_controller.subnet_division.tests.test_api import (
+    TestSubnetDivisionDeviceApi as BaseTestSubnetDivisionDeviceApi,
+)
 from openwisp_controller.subnet_division.tests.test_models import (
     TestSubnetDivisionRule as BaseTestSubnetDivisionRule,
 )
@@ -25,6 +28,10 @@ class TestSubnetDivsionRule(BaseTestSubnetDivisionRule):
 
 
 class TestIPAdmin(BaseTestIPAdmin):
+    config_label = "sample_config"
+
+
+class TestSubnetDivisionDeviceApi(BaseTestSubnetDivisionDeviceApi):
     pass
 
 
@@ -32,3 +39,4 @@ del BaseTestDeviceAdmin
 del BaseTestSubnetAdmin
 del BaseTestSubnetDivisionRule
 del BaseTestIPAdmin
+del BaseTestSubnetDivisionDeviceApi
